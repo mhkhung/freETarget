@@ -4,6 +4,7 @@ The Arduino IDE adds prototypes for every function and accepts GCC's "1.0d"
 literals; this does the same for the code it takes.  Usage:
     python3 extract.py <sketch folder> > json_host.inc
     python3 extract.py <sketch folder> compute_hit > compute_hit_host.inc
+    python3 extract.py <sketch folder> nonvol update_nonvol > nonvol_host.inc
 """
 import re
 import sys
@@ -13,6 +14,14 @@ part = sys.argv[2] if len(sys.argv) > 2 else "json"
 source = (Path(sys.argv[1]) / (part + ".ino")).read_text()
 source = re.sub(r"^#include[^\n]*", "", source, flags=re.MULTILINE)
 source = re.sub(r"(\d)d\b", r"\1", source)                    # 180.0d -> 180.0
+
+if part not in ("json", "compute_hit"):          # Just the functions named
+    for name in sys.argv[3:]:
+        found = re.search(r"^(?:static )?[A-Za-z][\w \*]*\b%s\s*\([^;{]*?\)\s*\{.*?^\}" % name, source, re.MULTILINE | re.DOTALL)
+        if found is None:
+            sys.exit("%s.ino: %s() not found" % (part, name))
+        print(found.group())
+    sys.exit(0)
 
 if part == "compute_hit":
     names = ("init_sensors", "compute_hit", "doppler_fade", "adjust_clocks", "target_geometry",

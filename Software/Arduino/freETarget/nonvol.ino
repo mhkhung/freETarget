@@ -564,11 +564,12 @@ void update_nonvol
     case 15:
       x = 0;                      
       EEPROM.put(NONVOL_MFS2, x);                          //  Turn off MFS2
-      if ( json_paper_time < 100 )
+      EEPROM.get(NONVOL_PAPER_TIME, x);                    //  The stored value: read_nonvol() has not loaded
+      if ( x < 100 )                                       //  json_paper_time yet, so it is still 0 here
       {
-        json_paper_time *= 10;
+        x *= 10;
       }
-      EEPROM.put(NONVOL_PAPER_TIME, json_paper_time);      //  Convert paper_time in 0.010 seconds to 0.001 seconds
+      EEPROM.put(NONVOL_PAPER_TIME, x);                    //  Convert paper_time in 0.010 seconds to 0.001 seconds
 
     default:
     case PS_VERSION:                                       // Do nothing
