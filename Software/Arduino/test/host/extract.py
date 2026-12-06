@@ -5,6 +5,10 @@ literals; this does the same for the code it takes.  Usage:
     python3 extract.py <sketch folder> > json_host.inc
     python3 extract.py <sketch folder> compute_hit > compute_hit_host.inc
     python3 extract.py <sketch folder> nonvol update_nonvol > nonvol_host.inc
+    python3 extract.py <sketch folder> esp-01 wait_message esp01_join? ... > esp01_host.inc
+
+Names may be functions, typedef structs or tables; a trailing ? means the
+sketch may not have it.
 """
 import re
 import sys
@@ -15,12 +19,20 @@ source = (Path(sys.argv[1]) / (part + ".ino")).read_text()
 source = re.sub(r"^#include[^\n]*", "", source, flags=re.MULTILINE)
 source = re.sub(r"(\d)d\b", r"\1", source)                    # 180.0d -> 180.0
 
-if part not in ("json", "compute_hit"):          # Just the functions named
+if part not in ("json", "compute_hit"):          # Just the functions, types and tables named
     for name in sys.argv[3:]:
-        found = re.search(r"^(?:static )?[A-Za-z][\w \*]*\b%s\s*\([^;{]*?\)\s*\{.*?^\}" % name, source, re.MULTILINE | re.DOTALL)
-        if found is None:
-            sys.exit("%s.ino: %s() not found" % (part, name))
-        print(found.group())
+        optional = name.endswith("?")            # Not in older sketches
+        name = name.rstrip("?")
+        for pattern in (r"^(?:static )?[A-Za-z][\w \*]*\b%s\s*\([^;{]*?\)\s*\{.*?^\}",    # Function
+                        r"^typedef struct\s*\{.*?^\}\s*%s;",                             # Type
+                        r"^(?:static )?[\w ]+\b%s\[\]\s*=\s*\{.*?\};"):                   # Table
+            found = re.search(pattern % name, source, re.MULTILINE | re.DOTALL)
+            if found:
+                print(found.group())
+                break
+        else:
+            if not optional:
+                sys.exit("%s.ino: %s not found" % (part, name))
     sys.exit(0)
 
 if part == "compute_hit":

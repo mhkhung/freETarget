@@ -44,6 +44,9 @@
  */
 static bool esp01_esp01_waitOK(unsigned int trace_on,unsigned int max_wait);   // Wait for an OK to come back
 static void esp01_flush(void);          // Flush any pending messages
+static bool esp01_join(void);           // Join json_wifi_ssid
+static void esp01_start_AP(void);       // Be the access point FET-<name>
+static void esp01_print_escaped(char* s); // Send an SSID or password inside an AT command
 
 /*
  * Local Variables
@@ -52,6 +55,7 @@ static volatile unsigned long wdt_tick; // Watchdog timer tick
 static bool esp01_present = false;      // TRUE if the esp 01 is installed
 static bool esp01_known = false;        // The state of the ESP is not known
 static bool esp01_first = true;         // Start the first time through
+static bool esp01_station = false;      // TRUE if joined json_wifi_ssid, FALSE if FET-<name>
 
 static char esp01_in_queue[32];         // Place to store incoming characters
 static int  esp01_in_ptr;               // Queue in pointer
@@ -89,8 +93,8 @@ static bool esp01_connect[esp01_N_CONNECT]; // Set to true when a client (0-3) c
  * json_wifi_ssid given:
  *    Connect to this SSID
  *    use it's DHCP server
- *    Use json_wifi_ip if given
- *    
+ *    If it can't be joined, do as for json_wifi_ssid empty
+ *
  * json_wifi_ssid empty:
  *    I am the SSID
  *    I am the DHCP server
@@ -155,67 +159,23 @@ void esp01_init(void)
 
   esp01_flush();
 /*
- * If an SSID is defined, then we are connecting to an existing access point
+ * Join the SSID if one is defined.  If there is none, or it can't be
+ * joined, become the access point FET-<name> at 192.168.10.9 so that
+ * the target can still be reached.
  */
-  if ( *json_wifi_ssid == 0 )                           // If the SSID is empty, then we are an SSID and a DHCP server and our IP address is 192.168.10.9
-  {                                                     // ******************************
-    if ( DLT(DLT_CRITICAL) )
-    {
-      Serial.print(T("esp01: Configuring as an SSID"));
-    }
-      
-    AUX_SERIAL.print(T("AT+CWMODE_DEF=2\r\n"));        // We want to be a soft access point
-    if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
-    {
-      Serial.print(T("esp01: Failed AT+CWMODE_DEF=2"));
-    }
-    
-    AUX_SERIAL.print(T("AT+CWSAP_DEF=\"FET-")); AUX_SERIAL.print(namesensor[json_name_id]); AUX_SERIAL.print(T("\",\"NA\",")); AUX_SERIAL.print(json_wifi_channel); AUX_SERIAL.print(T(",0\r\n"));
-    if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
-    {
-      Serial.print(T("esp01: Failed AT+CWSAP_DEF=\"FET-")); Serial.print(namesensor[json_name_id]); Serial.print(T("\",\"NA\",")); Serial.print(json_wifi_channel); Serial.print(T(",0\r\n"));
-    }  
-    
-    AUX_SERIAL.print(T("AT+CIPAP_DEF=\"192.168.10.9\",\"192.168.10.9\"\r\n")); // Set the freETarget IP to 192.168.10.9
-    if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
-    {
-      Serial.print(T("\r\nesp01: Failed AT+CIPAP_DEF=\"192.168.10.9\",\"192.168.10.9\""));
-    }
-      
-    AUX_SERIAL.print(T("AT+CWDHCP_DEF=0,1\r\n"));      // DHCP turned on
-    if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false ) && DLT(DLT_CRITICAL) )
-    {
-      Serial.print(T("esp01: Failed AT+CWDHCP_DEF=0,1"));
-    }
-
-  }                                                     // ******************************
-  else                                                  // Connect to an SSID, let it define the DHCP if needed
+  esp01_station = false;
+  if ( *json_wifi_ssid != 0 )
   {
-    if ( DLT(DLT_CRITICAL) )
+    esp01_station = esp01_join();
+    if ( (esp01_station == false) && DLT(DLT_CRITICAL) )
     {
-      Serial.print(T("esp01: Connecting to an access point: ")); Serial.print(json_wifi_ssid); Serial.print(T(",")); Serial.print(json_wifi_pwd);
+      Serial.print(T("esp01: Could not join ")); Serial.print(json_wifi_ssid); Serial.print(T(", starting FET-")); Serial.print(namesensor[json_name_id]); Serial.print(T(" at 192.168.10.9 instead"));
     }
-    
-    AUX_SERIAL.print(T("AT+CWQAP\r\n"));        // Disconnect
-    if ( (esp01_waitOK(1,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
-    {
-      Serial.print(T("esp01: Failed AT+CWQAP"));
-    } 
-    
-    AUX_SERIAL.print(T("AT+CWMODE_DEF=1\r\n"));        // We want to be an in Station Mode
-    if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
-    {
-      Serial.print(T("esp01: Failed AT+CWMODE_DEF=1"));
-    }
-    
-    AUX_SERIAL.print(T("AT+CWJAP_DEF=\"")); AUX_SERIAL.print(json_wifi_ssid); AUX_SERIAL.print(T("\",\"")); AUX_SERIAL.print(json_wifi_pwd); AUX_SERIAL.print(T("\""));
-    if ( (esp01_waitOK(1, esp01_MAX_WAITOK*10) == false) )               // Didn't connect to the SSID Try again
-    { 
-      if ( DLT(DLT_CRITICAL))
-      {
-        Serial.print(T("esp01: Failed AT+CWJAP_DEF=\"")); Serial.print(json_wifi_ssid); Serial.print(T("\",\"")); Serial.print(json_wifi_pwd); Serial.print(T("\""));
-      }
-    }
+  }
+
+  if ( esp01_station == false )
+  {
+    esp01_start_AP();
   }
 
 /*
@@ -252,6 +212,129 @@ void esp01_init(void)
   if ( DLT(DLT_CRITICAL) )
   {
     Serial.print(T("esp01: Initialization complete"));
+  }
+
+  return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_join
+ *
+ * brief:    Join the SSID in json_wifi_ssid as a station
+ *
+ * return:   TRUE if joined and an IP address was received
+ *
+ *----------------------------------------------------------------
+ *
+ * The esp01 gives up on its own after about 15 seconds and says
+ * FAIL.  esp01_JOIN_WAIT covers it saying nothing at all.
+ *
+ *--------------------------------------------------------------*/
+static bool esp01_join(void)
+{
+  if ( DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("esp01: Joining ")); Serial.print(json_wifi_ssid);
+  }
+
+  AUX_SERIAL.print(T("AT+CWMODE_DEF=1\r\n"));        // We want to be in Station Mode
+  if ( esp01_waitOK(0,esp01_MAX_WAITOK) == false )
+  {
+    if ( DLT(DLT_CRITICAL) )
+    {
+      Serial.print(T("esp01: Failed AT+CWMODE_DEF=1"));
+    }
+    return false;
+  }
+
+  AUX_SERIAL.print(T("AT+CWJAP_DEF=\""));
+  esp01_print_escaped(json_wifi_ssid);
+  AUX_SERIAL.print(T("\",\""));
+  esp01_print_escaped(json_wifi_pwd);
+  AUX_SERIAL.print(T("\"\r\n"));
+  if ( esp01_waitOK(1, esp01_JOIN_WAIT) == false )
+  {
+    if ( DLT(DLT_CRITICAL) )
+    {
+      Serial.print(T("esp01: Failed AT+CWJAP_DEF=\"")); Serial.print(json_wifi_ssid); Serial.print(T("\",\"<password>\""));
+    }
+    return false;
+  }
+
+  return true;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_start_AP
+ *
+ * brief:    Be the access point FET-<name> at 192.168.10.9
+ *
+ * return:   None
+ *
+ *----------------------------------------------------------------
+ *
+ * The esp01 is the DHCP server and gives the PC 192.168.10.x
+ *
+ *--------------------------------------------------------------*/
+static void esp01_start_AP(void)
+{
+  if ( DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("esp01: Configuring as an SSID"));
+  }
+
+  AUX_SERIAL.print(T("AT+CWMODE_DEF=2\r\n"));        // We want to be a soft access point
+  if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("esp01: Failed AT+CWMODE_DEF=2"));
+  }
+
+  AUX_SERIAL.print(T("AT+CWSAP_DEF=\"FET-")); AUX_SERIAL.print(namesensor[json_name_id]); AUX_SERIAL.print(T("\",\"NA\",")); AUX_SERIAL.print(json_wifi_channel); AUX_SERIAL.print(T(",0\r\n"));
+  if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("esp01: Failed AT+CWSAP_DEF=\"FET-")); Serial.print(namesensor[json_name_id]); Serial.print(T("\",\"NA\",")); Serial.print(json_wifi_channel); Serial.print(T(",0\r\n"));
+  }
+
+  AUX_SERIAL.print(T("AT+CIPAP_DEF=\"192.168.10.9\",\"192.168.10.9\"\r\n")); // Set the freETarget IP to 192.168.10.9
+  if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("\r\nesp01: Failed AT+CIPAP_DEF=\"192.168.10.9\",\"192.168.10.9\""));
+  }
+
+  AUX_SERIAL.print(T("AT+CWDHCP_DEF=0,1\r\n"));      // DHCP turned on
+  if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false ) && DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("esp01: Failed AT+CWDHCP_DEF=0,1"));
+  }
+
+  return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_print_escaped
+ *
+ * brief:    Send an SSID or password inside an AT command
+ *
+ * return:   None
+ *
+ *----------------------------------------------------------------
+ *
+ * The AT command set needs a \ before any , " or \ in the text
+ *
+ *--------------------------------------------------------------*/
+static void esp01_print_escaped(char* s)
+{
+  while ( *s != 0 )
+  {
+    if ( (*s == ',') || (*s == '"') || (*s == '\\') )
+    {
+      AUX_SERIAL.print('\\');
+    }
+    AUX_SERIAL.print(*s);
+    s++;
   }
 
   return;
@@ -584,7 +667,7 @@ void esp01_myIP
 
   *return_value = 0;
   
-  if ( *json_wifi_ssid == 0 )
+  if ( esp01_station == false )                    // Joining may have failed
   {
     AUX_SERIAL.print(T("AT+CIPAP_CUR?\r\n"));        // Request the IP address
   }
@@ -688,12 +771,16 @@ typedef struct
   bool         return_value;    // What to return if a match is made
 } wait_message_t;
 
+/*
+ * Only the line that ends a command.  The esp01 also reports WIFI
+ * CONNECTED, WIFI GOT IP, WIFI DISCONNECT and ready whenever they
+ * happen; stopping on those left the command's own OK behind, where
+ * it was taken as the answer to the next command.
+ */
 static wait_message_t wait_message[] = {
-  { 0, "OK",               true },      // Command executed successfully
+  { 0, "OK",               true },      // Command executed successfully (also SEND OK)
   { 0, "ERROR",           false },      // Command failed
-  { 0, "WIFI GOT IP",      true },      // Connected to SSID and received IP
-  { 0, "WIFI DISCONNECT", false },      // No connection to SSID
-  { 0, "ready",            true },      // Finished reset and ready to go
+  { 0, "FAIL",            false },      // Could not join the SSID (also SEND FAIL)
   { 0, 0, 0}
   };
   
@@ -740,7 +827,7 @@ static bool esp01_waitOK
       {
         if ( wait_message[i].ptr[wait_message[i].index] != ch ) // No match
         {
-          wait_message[i].index = 0;         // Start over
+          wait_message[i].index = (wait_message[i].ptr[0] == ch) ? 1 : 0; // Start over, maybe with this character
         }
         else                                // Match
         {

@@ -7,3 +7,6 @@ compute_hit_host.inc
 test_nonvol
 test_nonvol.dSYM/
 nonvol_host.inc
+test_esp01
+test_esp01.dSYM/
+esp01_host.inc
