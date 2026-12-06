@@ -19,7 +19,7 @@
 #if ( RESCUE )
 #define SOFTWARE_VERSION "\"RESCUE March 1, 2023\""
 #else
-#define SOFTWARE_VERSION "\"4.3.2-mh2 December 5, 2026\""
+#define SOFTWARE_VERSION "\"4.3.2-mh3 December 6, 2026\""
 #endif
 
 #define REV_100    100
