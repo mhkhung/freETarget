@@ -550,10 +550,10 @@ unsigned int reduce(void)
           Serial.print(T("Follow through: ")); Serial.print(json_follow_through);
         }
       }
-      send_score(&record[last_shot]);
-      rapid_red(0);
-      rapid_green(1);                                           // Turn off the RED and turn on the GREEN
-
+/*
+ * Move the witness paper before sending the score.  Sending can wait
+ * seconds on a poor WiFi link, and the paper must not wait with it.
+ */
       if ( (json_paper_time + json_step_time) != 0 )            // Has the witness paper been enabled?
       {
         if ( ((json_paper_eco == 0)                             // ECO turned off
@@ -562,6 +562,10 @@ unsigned int reduce(void)
           drive_paper();                                        // to follow through.
         }
       } 
+
+      send_score(&record[last_shot]);
+      rapid_red(0);
+      rapid_green(1);                                           // Turn off the RED and turn on the GREEN
     }
     else
     {

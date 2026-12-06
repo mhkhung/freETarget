@@ -1057,7 +1057,8 @@ unsigned int esp01_available(void)
  *   The appplication must send a null to trigger the sending
  *   operation.
  *--------------------------------------------------------------*/
-#define MAX_RETRY   10                  // Number of retry attempts to start
+#define MAX_RETRY    2                  // Attempts to start a send.  Each one that fails costs
+                                        // 3 s, and a shot is not finished until the score is sent
 
 #define SEND_OFF    0                   // The send function is off
 #define SEND_BUSY   1                   // The buffer is being sent.
@@ -1178,8 +1179,8 @@ bool esp01_send
 
     case SEND_ERROR:
         Serial.print(T("{\"SEND_ERROR\":")); Serial.print(connection); Serial.print(T(", \"SENDING\": \"")); Serial.print(str); Serial.print(T("\"}"));
-        esp01_status();
-        esp01_close(connection);                       // and discard this connection
+        esp01_close(connection);                       // and discard this connection; the PC connects again
+                                                       // (esp01_status() here added ~10 s; use TEST 19)
         send_state[connection] = SEND_OFF;             // Go back to the off state
         return false;                                  // And bail out                    
       }

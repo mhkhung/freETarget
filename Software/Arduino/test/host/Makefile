@@ -32,7 +32,7 @@ test_nonvol: test_nonvol.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.in
 test_esp01: test_esp01.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.ino $(SKETCH)/*.h)
 	python3 extract.py $(SKETCH) esp-01 esp01_init esp01_reset esp01_is_present wait_message_t wait_message esp01_waitOK \
 	        esp01_join? esp01_start_AP? esp01_print_escaped? esp01_start_mDNS? esp01_hostname? esp01_myIP \
-	        > esp01_host.inc
+	        MAX_RETRY SEND_OFF SEND_BUSY SEND_WAIT SEND_ERROR esp01_close esp01_send > esp01_host.inc
 	$(CXX) $(CXXFLAGS) -o $@ test_esp01.cpp
 
 clean:

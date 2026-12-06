@@ -27,6 +27,8 @@ EEPROMStub   EEPROM;
 #include "freETarget.h"
 #include "json.h"
 #include "token.h"
+#include "gpio.h"
+#include "diag_tools.h"
 
 /*
  * Simulated time: one tick each time the sketch finds nothing to read
@@ -56,6 +58,10 @@ static void tick(void)
 /*
  * The esp01
  */
+#define LINK_GOOD      0                        // > then SEND OK
+#define LINK_NO_PROMPT 1                        // busy s... and no >: still sending the last one
+#define LINK_NO_ACK    2                        // > but the PC never acknowledges
+
 struct Network
 {
   std::string ssid;
@@ -63,6 +69,7 @@ struct Network
   bool        answers = true;                   // false: the join never comes back
   bool        noisy   = false;                  // Reports WIFI ... lines during setup
   bool        mdns    = true;                   // false: AT firmware without AT+MDNS
+  int         link    = LINK_GOOD;              // How AT+CIPSEND goes
 };
 
 struct FakeEsp
@@ -79,6 +86,9 @@ struct FakeEsp
   bool                     server;
   int                      busy_count;
   int                      sleep = 1;           // 1: modem sleep, the esp01's default as a station
+  int                      data_left;           // Bytes still to come after >
+  std::string              sent;                // What reached the PC
+  std::vector<int>         closed;              // Connections closed with AT+CIPCLOSE
   std::string              joined_ssid, joined_pwd, ap_ssid, mdns_host;
 
   void reset(const Network& n)
@@ -113,6 +123,15 @@ struct FakeEsp
 
   void put(char c)
   {
+    if ( data_left > 0 )                        // After >, the bytes of an AT+CIPSEND
+    {
+      sent += c;
+      if ( --data_left == 0 && network.link == LINK_GOOD )
+      {
+        send(5, "\r\nRecv bytes\r\n\r\nSEND OK\r\n");
+      }
+      return;
+    }
     line += c;
     if ( line.size() >= 2 && line.compare(line.size() - 2, 2, "\r\n") == 0 )
     {
@@ -263,6 +282,29 @@ struct FakeEsp
       send(1, ok ? "\r\nOK\r\n" : "\r\nERROR\r\n");
       return;
     }
+    if ( cmd.compare(0, 11, "AT+CIPSEND=") == 0 )
+    {
+      int connection, len;
+      if ( sscanf(cmd.c_str() + 11, "%d,%d", &connection, &len) != 2 || len <= 0 )
+      {
+        send(1, "\r\nERROR\r\n");
+        return;
+      }
+      if ( network.link == LINK_NO_PROMPT )
+      {
+        send(1, "busy s...\r\n");
+        return;
+      }
+      send(1, "\r\nOK\r\n> ");
+      data_left = len;                          // The next len bytes are data, acknowledged or not
+      return;
+    }
+    if ( cmd.compare(0, 12, "AT+CIPCLOSE=") == 0 )
+    {
+      closed.push_back(atoi(cmd.c_str() + 12));
+      send(1, "\r\nOK\r\n");
+      return;
+    }
     if ( cmd == "AT+CIPSTA_CUR?" )
     {
       send(1, std::string("+CIPSTA_CUR:ip:\"") + (joined ? "192.168.1.57" : "0.0.0.0")
@@ -323,6 +365,9 @@ static bool esp01_first;
 static bool esp01_station;
 static bool esp01_mDNS;
 static bool esp01_connect[esp01_N_CONNECT];
+static unsigned int send_state[esp01_N_CONNECT];
+void set_LED(int, int, int) {}
+void esp01_status(void) {}                      // Diagnostics; older sketches call it from esp01_send()
 #define myIP_IDLE   0
 #define myIP_QUOTE1 1
 #define myIP_QUOTE2 2
@@ -343,6 +388,7 @@ static bool esp01_join(void);
 static void esp01_start_AP(void);
 static void esp01_print_escaped(char* s);
 static void esp01_start_mDNS(void);
+void esp01_close(unsigned int connection);
 
 #include "esp01_host.inc"
 
@@ -474,6 +520,37 @@ int main(void)
   CHECK(r.seconds >= base + 20 && r.seconds <= base + 22, "No answer: took %lu s more than without, not about 20", r.seconds - base);
 
   /*
+   * Sending a score piece to a connected PC
+   */
+  char piece[] = "\"shot\":1, \"x\":1.23, \"y\":-4.56";
+  for ( int link = LINK_GOOD; link <= LINK_NO_ACK; link++ )
+  {
+    static const char* name[] = {"Good link", "No > prompt", "No SEND OK"};
+    Network n = range;
+    n.link = link;
+    start("RangeNet", "secret99", n);
+    esp01_connect[0] = true;
+    send_state[0] = SEND_OFF;
+    serial_out.clear();
+    unsigned long began = now_ms;
+    bool sent = esp01_send(piece, 0);
+    unsigned long ms = now_ms - began;
+    if ( link == LINK_GOOD )
+    {
+      CHECK(sent && esp.sent == piece && esp01_connect[0], "%s: sent %d \"%s\"", name[link], sent, esp.sent.c_str());
+      CHECK(ms < 100, "%s: took %lu ms", name[link], ms);
+    }
+    else
+    {
+      CHECK(!sent && !esp01_connect[0] && esp.closed.size() == 1 && esp.closed[0] == 0,
+            "%s: sent %d, still connected %d, %zu closed", name[link], sent, esp01_connect[0], esp.closed.size());
+      CHECK(ms <= 8000, "%s: gave up after %.1f s, more than 8 s", name[link], ms / 1000.0);
+      CHECK(serial_out.find("SEND_ERROR") != std::string::npos, "%s: not reported", name[link]);
+    }
+    CHECK(send_state[0] == SEND_OFF, "%s: left in state %u", name[link], send_state[0]);
+  }
+
+  /*
    * Token ring: the esp01 is left alone
    */
   esp.reset(range);
@@ -483,7 +560,7 @@ int main(void)
 
   if ( failures == 0 )
   {
-    printf("PASS: WiFi joins WIFI_SSID as FET-<name>.local, escapes , \" and \\, and falls back to FET-<name> when it can't join\n");
+    printf("PASS: WiFi joins WIFI_SSID as FET-<name>.local, escapes , \" and \\, falls back to FET-<name> when it can't join, and gives up a stuck send within 8 s\n");
   }
   return failures != 0;
 }
