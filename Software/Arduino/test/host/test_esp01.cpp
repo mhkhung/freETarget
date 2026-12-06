@@ -78,6 +78,7 @@ struct FakeEsp
   bool                     joined;
   bool                     server;
   int                      busy_count;
+  int                      sleep = 1;           // 1: modem sleep, the esp01's default as a station
   std::string              joined_ssid, joined_pwd, ap_ssid, mdns_host;
 
   void reset(const Network& n)
@@ -247,6 +248,12 @@ struct FakeEsp
       }
       return;
     }
+    if ( cmd == "AT+SLEEP=0" )
+    {
+      sleep = 0;
+      send(1, "\r\nOK\r\n");
+      return;
+    }
     if ( cmd.compare(0, 8, "AT+MDNS=") == 0 )
     {
       std::string host = cmd.substr(11, cmd.find('"', 11) - 11);
@@ -411,6 +418,7 @@ int main(void)
   CHECK(esp.mdns_host == "FET-WODEN" && r.hostname == "FET-WODEN.local", "Joining: mDNS \"%s\", hostname \"%s\"",
         esp.mdns_host.c_str(), r.hostname.c_str());
   CHECK(serial_out.find("reachable as FET-WODEN.local") != std::string::npos, "Joining: name not logged\n%s", serial_out.c_str());
+  CHECK(esp.sleep == 0, "Joining: modem sleep left on");
   expect_server("Joining");
 
   /*

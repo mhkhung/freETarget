@@ -216,6 +216,11 @@ void esp01_init(void)
   esp01_mDNS = false;
   if ( esp01_station )
   {
+    AUX_SERIAL.print(T("AT+SLEEP=0\r\n"));          // Stay awake.  Modem sleep misses mDNS queries and adds ~150 ms to every reply
+    if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false) && DLT(DLT_CRITICAL) )
+    {
+      Serial.print(T("esp01: Failed AT+SLEEP=0"));
+    }
     esp01_start_mDNS();
   }
 
