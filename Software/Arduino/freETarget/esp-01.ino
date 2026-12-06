@@ -38,6 +38,7 @@
  *---------------------------------------------------------------*/
 #include "json.h"
 #include "token.h"
+#include "wall_clock.h"
 
 /*
  * Function Prototypes
@@ -48,6 +49,9 @@ static bool esp01_join(void);           // Join json_wifi_ssid
 static void esp01_start_AP(void);       // Be the access point FET-<name>
 static void esp01_print_escaped(char* s); // Send an SSID or password inside an AT command
 static void esp01_start_mDNS(void);     // Answer to FET-<name>.local
+static bool esp01_wait_for(const char* pattern, unsigned int max_wait); // Wait for a fixed reply (pattern in flash)
+static unsigned long esp01_ntp(unsigned int* ms); // Ask pool.ntp.org for the time of day
+static void esp01_set_time(unsigned int dlt);  // Set the time of day from pool.ntp.org
 
 /*
  * Local Variables
@@ -58,6 +62,8 @@ static bool esp01_known = false;        // The state of the ESP is not known
 static bool esp01_first = true;         // Start the first time through
 static bool esp01_station = false;      // TRUE if joined json_wifi_ssid, FALSE if FET-<name>
 static bool esp01_mDNS = false;         // TRUE if answering to FET-<name>.local
+static volatile unsigned long esp01_ntp_tick; // Time to the next time of day check
+static unsigned int esp01_ntp_failures; // Time of day checks failed in a row
 
 static char esp01_in_queue[32];         // Place to store incoming characters
 static int  esp01_in_ptr;               // Queue in pointer
@@ -196,6 +202,16 @@ void esp01_init(void)
     Serial.print(T("esp01: Failed AT+CIPMUX=1"));
   }
 
+/*
+ * On a joined network, ask for the time of day.  Before the server
+ * is started, so that no PC can be using the UDP link.
+ */
+  esp01_ntp_failures = 0;
+  if ( esp01_station )
+  {
+    esp01_set_time(DLT_CRITICAL);
+  }
+
   AUX_SERIAL.print(T("AT+CIPSERVER=1,1090\r\n"));   // Turn on the server and listen on port 1090
   if ( (esp01_waitOK(0,esp01_MAX_WAITOK) == false ) && DLT(DLT_CRITICAL) )
   {
@@ -328,6 +344,251 @@ static void esp01_start_AP(void)
   }
 
   return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_time_check
+ *
+ * brief:    Check the time of day every 10 minutes
+ *
+ * return:   None
+ *
+ *----------------------------------------------------------------
+ *
+ * The board's own clock can be off by half a second a minute, so
+ * the time server is asked again every NTP_RECHECK, or after
+ * NTP_RETRY if it did not answer (pool.ntp.org gives out another
+ * server each time it is looked up).  loop() calls
+ * this only while waiting for a shot with none waiting to be scored.
+ *
+ * The PCs stay connected: the time server has its own link (4).
+ * While the target waits for the answer (about 0.2 s) it reads only
+ * what the esp01 says about that link, so anything waiting is dealt
+ * with first.  After NTP_MAX_FAILURES failures in a row (no
+ * internet) it stops asking, so a range without internet does not
+ * hold up the scores every 10 minutes.
+ *
+ *--------------------------------------------------------------*/
+#define NTP_RECHECK      (10UL * 60UL * 1000UL) // Ask again every 10 minutes
+#define NTP_RETRY        (60UL * 1000UL)        // or after a minute if there was no answer
+#define NTP_MAX_FAILURES  3                     // Give up after this many in a row
+
+void esp01_time_check(void)
+{
+  if ( (esp01_station == false)
+    || (esp01_ntp_tick != 0)
+    || (esp01_ntp_failures >= NTP_MAX_FAILURES) )
+  {
+    return;                             // Not now
+  }
+
+  esp01_receive();                      // Deal with anything waiting
+  if ( aux_spool_available() != 0 )     // Still more (the input queue is full)
+  {
+    return;                             // Try again next time around
+  }
+  esp01_set_time(DLT_INFO);
+  return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_set_time
+ *
+ * brief:    Set the time of day from pool.ntp.org
+ *
+ * return:   None
+ *
+ *--------------------------------------------------------------*/
+static void esp01_set_time
+(
+  unsigned int dlt                      // Trace level for a good answer
+)
+{
+  unsigned long ntp_time;               // Time of day from the time server
+  unsigned int  ntp_ms;                 // and its milliseconds
+  long          step;                   // How far the clock moved
+
+  ntp_time = esp01_ntp(&ntp_ms);
+  if ( ntp_time >= wall_clock_earliest() )
+  {
+    timer_new(&esp01_ntp_tick, NTP_RECHECK);
+    esp01_ntp_failures = 0;
+    step = wall_clock_set(ntp_time, ntp_ms, CLOCK_NTP);
+    if ( DLT(dlt) )
+    {
+      Serial.print(T("esp01: Time of day from pool.ntp.org: ")); Serial.print(ntp_time);
+      Serial.print(T(", moved ")); Serial.print(step); Serial.print(T(" ms, clock rate ")); Serial.print(wall_clock_rate()); Serial.print(T(" ppm"));
+    }
+  }
+  else
+  {
+    timer_new(&esp01_ntp_tick, NTP_RETRY);
+    esp01_ntp_failures++;
+    if ( DLT(DLT_CRITICAL) )
+    {
+      Serial.print(T("esp01: No time of day from pool.ntp.org"));
+    }
+  }
+  return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_ntp
+ *
+ * brief:    Ask pool.ntp.org for the time of day
+ *
+ * return:   Unix time (and its milliseconds in ms), 0 if no answer
+ *
+ *----------------------------------------------------------------
+ *
+ * The esp01 AT firmware 1.2 has no AT+CIPSNTPCFG, so the target
+ * asks the time server itself: a 48 byte NTP request over UDP on
+ * link 4.  The answer's transmit time (bytes 40-47) is seconds
+ * since 1900 and a binary fraction of a second.  A UDP answer can
+ * be lost, so ask up to NTP_TRIES times.
+ *
+ *--------------------------------------------------------------*/
+#define NTP_SIZE      48                // NTP request and answer
+#define NTP_TX_TIME   40                // Transmit time in the answer
+#define NTP_TO_UNIX   2208988800UL      // 1900 to 1970 in seconds
+#define NTP_TRIES      3                // Requests before giving up
+#define NTP_WAIT    1000                // ms for an answer
+
+static unsigned long esp01_ntp
+(
+  unsigned int* ms                      // Milliseconds of the answer
+)
+{
+  byte          tx_time[5];             // Bytes 40-44 of the answer
+  byte          mode, stratum;          // Bytes 0 and 1 of the answer
+  byte          ch;
+  unsigned int  i, tries;
+  unsigned long t;
+
+  t = 0;
+  *ms = 0;
+  AUX_SERIAL.print(T("AT+CIPSTART=4,\"UDP\",\"pool.ntp.org\",123\r\n"));
+  if ( esp01_waitOK(0, esp01_MAX_WAITOK * 5) == false )   // Includes the DNS lookup
+  {
+    if ( DLT(DLT_INFO) )
+    {
+      Serial.print(T("esp01: Could not reach pool.ntp.org"));
+    }
+    AUX_SERIAL.print(T("AT+CIPCLOSE=4\r\n"));   // In case the link opened after all
+    esp01_waitOK(0, esp01_MAX_WAITOK);
+    return 0;
+  }
+
+  for ( tries = 0; (tries != NTP_TRIES) && (t == 0); tries++ )
+  {
+    esp01_flush();                      // Drop a late answer to the last try
+    AUX_SERIAL.print(T("AT+CIPSEND=4,48\r\n"));
+    if ( esp01_wait_for(PSTR(">"), esp01_MAX_WAITOK) == false )
+    {
+      continue;
+    }
+    AUX_SERIAL.write((byte)0x1B);       // Version 3, client
+    for ( i = 1; i != NTP_SIZE; i++ )
+    {
+      AUX_SERIAL.write((byte)0);
+    }
+    if ( esp01_wait_for(PSTR("+IPD,4,48:"), NTP_WAIT) == false )
+    {
+      continue;
+    }
+
+    mode = 0;
+    stratum = 0;
+    for ( i = 0; i != NTP_SIZE; i++ )   // The answer is binary
+    {
+      timer_new(&wdt_tick, 100);
+      while ( wdt_tick && (aux_spool_available() == 0) )
+      {
+        continue;
+      }
+      if ( aux_spool_available() == 0 )
+      {
+        break;                          // Cut short
+      }
+      ch = (byte)aux_spool_read();
+      if ( i == 0 )
+      {
+        mode = ch & 7;
+      }
+      if ( i == 1 )
+      {
+        stratum = ch;
+      }
+      if ( (i >= NTP_TX_TIME) && (i < NTP_TX_TIME + 5) )
+      {
+        tx_time[i - NTP_TX_TIME] = ch;
+      }
+    }
+
+    if ( (i == NTP_SIZE)
+      && (mode == 4)                    // From a server
+      && (stratum != 0) )               // and not a kiss of death
+    {
+      t = ((unsigned long)tx_time[0] << 24) | ((unsigned long)tx_time[1] << 16)
+        | ((unsigned long)tx_time[2] << 8)  |  (unsigned long)tx_time[3];
+      t -= NTP_TO_UNIX;
+      *ms = (unsigned int)(((unsigned long)tx_time[4] * 1000UL) >> 8);
+    }
+  }
+
+  AUX_SERIAL.print(T("AT+CIPCLOSE=4\r\n"));
+  esp01_waitOK(0, esp01_MAX_WAITOK);
+  return t;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_wait_for
+ *
+ * brief:    Wait for a fixed reply from the esp01
+ *
+ * return:   TRUE if it came within max_wait ms
+ *
+ *----------------------------------------------------------------
+ *
+ * Unlike esp01_waitOK() the time limit is not restarted by each
+ * character, and the pattern is in flash (PSTR()).
+ *
+ *--------------------------------------------------------------*/
+static bool esp01_wait_for
+(
+  const char*  pattern,                 // What to wait for, in flash
+  unsigned int max_wait                 // How long to wait (ms)
+)
+{
+  unsigned int i;
+  char         ch;
+
+  i = 0;
+  timer_new(&wdt_tick, max_wait);
+  while ( wdt_tick )
+  {
+    if ( aux_spool_available() != 0 )
+    {
+      ch = aux_spool_read();
+      if ( ch == (char)pgm_read_byte(&pattern[i]) )
+      {
+        i++;
+        if ( pgm_read_byte(&pattern[i]) == 0 )
+        {
+          return true;
+        }
+      }
+      else
+      {
+        i = (ch == (char)pgm_read_byte(&pattern[0])) ? 1 : 0; // Start over, maybe with this character
+      }
+    }
+  }
+  return false;
 }
 
 /*----------------------------------------------------------------

@@ -7,6 +7,7 @@
  * ----------------------------------------------------*/
 #include "freETarget.h"
 #include <EEPROM.h>
+#include "wall_clock.h"
 
 static char input_JSON[256];
 
@@ -15,6 +16,7 @@ double  json_sensor_dia = DIAMETER; // Sensor daiamter overwitten by JSON messag
 int     json_sensor_angle;          // Angle sensors are rotated through
 int     json_paper_time = 0;        // Time paper motor is applied
 int     json_echo;                  // Test String 
+long    json_long;                  // Last IS_INT32 value read, for its handler
 double  json_d_echo;                // Test String
 int     json_calibre_x10;           // Pellet Calibre
 int     json_north_x;               // North Adjustment
@@ -125,6 +127,7 @@ const json_message JSON[] PROGMEM = {      // In flash, read with json_entry()
   {"\"TABATA_WARN_ON\":", &json_tabata_warn_on,              0,                IS_INT16,  0,                0,                     200 },    // Time that the LEDs are OFF during a warning cycle
   {"\"TARGET_TYPE\":",    &json_target_type,                 0,                IS_INT16,  0,                NONVOL_TARGET_TYPE,      0 },    // Marify shot location (0 == Single Bull)
   {"\"TEST\":",           0,                                 0,                IS_INT16,  &show_test,       NONVOL_TEST_MODE,        0 },    // Execute a self test
+  {"\"TIME\":",           0,                                 0,                IS_INT32,  &wall_clock_from_client, 0,                0 },    // Set or read the time of day (Unix seconds)
   {"\"TOKEN\":",          &json_token,                       0,                IS_INT16,  0,                NONVOL_TOKEN,            0 },    // Token ring state
   {"\"TRACE\":",          0,                                 0,                IS_INT16,  &set_trace,       0,                       0 },    // Enter / exit diagnostic trace
   {"\"VERSION\":",        0,                                 0,                IS_INT16,  &POST_version,    0,                       0 },    // Return the version string
@@ -399,6 +402,11 @@ bool read_JSON(void)
               }
               break;
   
+            case IS_INT32:                                      // Too big for an int, the handler reads json_long
+              json_long = (long)strtoul(&input_JSON[i+k], 0, 10);
+              x = 0;
+              break;
+
             case IS_FLOAT:                                      // Convert a floating point number
             case IS_DOUBLE:
               y = atof(&input_JSON[i+k]);
@@ -583,6 +591,9 @@ void show_echo(void)
   output_to_all(s);
 
   sprintf_P(s, PSTR("\"RUNNING_MINUTES\": %ld, \n\r"), millis()/1000/60);                       // On Time
+  output_to_all(s);
+
+  wall_clock_show(s);                                                                             // Time of day and where it came from
   output_to_all(s);
   
   dtostrf(temperature_C(), 4, 2, str_c );

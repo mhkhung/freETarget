@@ -472,6 +472,7 @@ void self_test(uint16_t test)
     record[last_shot].face_strike = 0;;     // Recording of face strike
     record[last_shot].sensor_status = 0xf;  // Triggering register
     record[last_shot].shot_time  =micros(); // Shot time since start of after tabata start
+    record[last_shot].shot_ms    = millis(); // Time of day
 
     reduce();
     finish();

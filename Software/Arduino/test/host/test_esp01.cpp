@@ -32,6 +32,9 @@ EEPROMStub   EEPROM;
 #include "diag_tools.h"
 #include "compute_hit.h"
 #include "analog_io.h"
+#if __has_include("wall_clock.h")               // Sketches with the time of day
+#include "wall_clock.h"
+#endif
 
 /*
  * The display port gets its own capture, so serial_out is just USB
@@ -58,6 +61,9 @@ unsigned int timer_new(volatile unsigned long* t, unsigned long start)
   return 1;
 }
 
+#undef  millis
+#define millis() (now_ms)
+
 static void tick(void)
 {
   now_ms++;
@@ -77,6 +83,15 @@ static void tick(void)
 #define LINK_NO_PROMPT 1                        // busy s... and no >: still sending the last one
 #define LINK_NO_ACK    2                        // > but the PC never acknowledges
 
+#define NTP_GOOD       0                        // pool.ntp.org answers
+#define NTP_NO_NET     1                        // No internet: DNS Fail
+#define NTP_LOST_ONCE  2                        // The first answer is lost
+#define NTP_SILENT     3                        // Never answers
+#define NTP_KOD        4                        // Answers with stratum 0 (kiss of death)
+
+static double true_rate = 1.0;                  // Real ms per simulated ms: the board's oscillator is off
+#define TRUE_TIME_MS(ms) (1796587000000ULL + (unsigned long long)((ms) * true_rate)) // The time of day at simulated ms
+
 struct Network
 {
   std::string ssid;
@@ -85,6 +100,7 @@ struct Network
   bool        noisy   = false;                  // Reports WIFI ... lines during setup
   bool        mdns    = true;                   // false: AT firmware without AT+MDNS
   int         link    = LINK_GOOD;              // How AT+CIPSEND goes
+  int         ntp     = NTP_GOOD;               // How pool.ntp.org answers
 };
 
 struct FakeEsp
@@ -106,6 +122,10 @@ struct FakeEsp
   std::map<int, std::string> sent_to;           // The same, by connection
   int                      data_conn;           // Connection the bytes after > are for
   std::vector<int>         closed;              // Connections closed with AT+CIPCLOSE
+  bool                     udp_open;            // Link 4 to pool.ntp.org
+  bool                     udp_closed;          // and closed again
+  int                      ntp_requests;        // NTP requests sent
+  std::string              ntp_request;         // The one being received
   std::string              joined_ssid, joined_pwd, ap_ssid, mdns_host;
 
   void reset(const Network& n)
@@ -136,10 +156,21 @@ struct FakeEsp
   void print(const char* s) { while ( *s ) put(*s++); }
   void print(char* s)       { print((const char*)s); }
   void print(char c)        { put(c); }
+  void write(uint8_t c)     { put((char)c); }
   template <typename T> void print(T value) { print(std::to_string(value).c_str()); }
 
   void put(char c)
   {
+    if ( data_left > 0 && data_conn == 4 )      // An NTP request
+    {
+      ntp_request += c;
+      if ( --data_left == 0 )
+      {
+        send(5, "\r\nRecv 48 bytes\r\n\r\nSEND OK\r\n");
+        ntp_answer();
+      }
+      return;
+    }
     if ( data_left > 0 )                        // After >, the bytes of an AT+CIPSEND
     {
       sent += c;
@@ -192,6 +223,33 @@ struct FakeEsp
       }
     }
     return i == s.size();
+  }
+
+  /*
+   * The time server's answer, 30 ms after the request
+   */
+  void ntp_answer(void)
+  {
+    ntp_requests++;
+    bool valid = ntp_request.size() == 48 && (uint8_t)ntp_request[0] == 0x1B
+              && ntp_request.find_first_not_of('\0', 1) == std::string::npos;
+    ntp_request.clear();
+    if ( !valid || network.ntp == NTP_SILENT || (network.ntp == NTP_LOST_ONCE && ntp_requests == 1) )
+    {
+      return;
+    }
+    unsigned long long t = TRUE_TIME_MS(now_ms + 30);
+    unsigned long long ntp_seconds = t / 1000 + 2208988800ULL;
+    unsigned long long fraction = ((t % 1000) << 32) / 1000;
+    std::string packet(48, '\0');
+    packet[0] = 0x24;                           // Version 4, server
+    packet[1] = network.ntp == NTP_KOD ? 0 : 2; // Stratum
+    for ( int i = 0; i != 4; i++ )
+    {
+      packet[40 + i] = (char)(ntp_seconds >> (24 - 8 * i));
+      packet[44 + i] = (char)(fraction >> (24 - 8 * i));
+    }
+    send(30, "\r\n+IPD,4,48:" + packet);
   }
 
   void handle(const std::string& cmd)
@@ -313,9 +371,38 @@ struct FakeEsp
         send(1, "busy s...\r\n");
         return;
       }
+      if ( connection == 4 && !udp_open )
+      {
+        send(1, "link is not valid\r\n\r\nERROR\r\n");
+        return;
+      }
       send(1, "\r\nOK\r\n> ");
       data_left = len;                          // The next len bytes are data, acknowledged or not
       data_conn = connection;
+      return;
+    }
+    if ( cmd == "AT+CIPSTART=4,\"UDP\",\"pool.ntp.org\",123" )
+    {
+      if ( mux != 1 || mode != 1 || !joined || udp_open )
+      {
+        send(1, "\r\nERROR\r\n");
+      }
+      else if ( network.ntp == NTP_NO_NET )
+      {
+        send(3000, "DNS Fail\r\n\r\nERROR\r\n");
+      }
+      else
+      {
+        udp_open = true;
+        send(50, "4,CONNECT\r\n\r\nOK\r\n");
+      }
+      return;
+    }
+    if ( cmd == "AT+CIPCLOSE=4" )
+    {
+      send(1, udp_open ? "4,CLOSED\r\n\r\nOK\r\n" : "\r\nERROR\r\n");
+      udp_closed = udp_open;
+      udp_open = false;
       return;
     }
     if ( cmd.compare(0, 12, "AT+CIPCLOSE=") == 0 )
@@ -408,7 +495,17 @@ static void esp01_start_AP(void);
 static void esp01_print_escaped(char* s);
 static void esp01_start_mDNS(void);
 void esp01_close(unsigned int connection);
+static bool esp01_wait_for(const char* pattern, unsigned int max_wait);
+static unsigned long esp01_ntp(unsigned int* ms);
+static void esp01_set_time(unsigned int dlt);
+static volatile unsigned long esp01_ntp_tick;
+static unsigned int esp01_ntp_failures;
+static unsigned int receives;
+void esp01_receive(void) { receives++; }        // Deals with what is waiting
+static void send_utc(shot_record_t* shot);
+long json_long;
 
+#include "esp01_clock_host.inc"                 // wall_clock.ino, empty for older sketches
 #include "esp01_host.inc"
 
 /*
@@ -468,6 +565,9 @@ static Result start(const char* ssid, const char* pwd, const Network& network)
   json_wifi_channel = 6;
   strcpy(json_wifi_ssid, ssid);
   strcpy(json_wifi_pwd, pwd);
+#ifdef CLOCK_NTP
+  wall_clock_src = CLOCK_NONE;                  // Power up
+#endif
 
   unsigned long began = now_ms;
   esp01_init();
@@ -480,6 +580,35 @@ static Result start(const char* ssid, const char* pwd, const Network& network)
 
 static int failures;
 #define CHECK(cond, ...) do { if ( !(cond) ) { failures++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while ( 0 )
+
+#ifdef CLOCK_NTP
+/*
+ * The clock should be within a second of the time of day, and the
+ * link to the time server closed before the server was started
+ */
+static void expect_ntp(const char* name, int requests)
+{
+  long long error_ms = (long long)wall_clock_at(now_ms) * 1000 - (long long)TRUE_TIME_MS(now_ms);
+  CHECK(wall_clock_source() == CLOCK_NTP, "%s: clock not set by NTP\n%s", name, serial_out.c_str());
+  CHECK(error_ms > -1000 && error_ms <= 0, "%s: clock %lld ms off", name, error_ms);
+  CHECK(esp.ntp_requests == requests, "%s: %d NTP requests, not %d", name, esp.ntp_requests, requests);
+  CHECK(esp.udp_closed && !esp.udp_open, "%s: UDP link left open", name);
+  size_t start_at = 0, server_at = 0;
+  for ( size_t i = 0; i != esp.commands.size(); i++ )
+  {
+    if ( esp.commands[i].compare(0, 11, "AT+CIPSTART") == 0 ) start_at = i;
+    if ( esp.commands[i] == "AT+CIPSERVER=1,1090" ) server_at = i;
+  }
+  CHECK(start_at != 0 && start_at < server_at, "%s: time server asked after the server started", name);
+  CHECK(serial_out.find("Time of day from pool.ntp.org") != std::string::npos, "%s: not logged\n%s", name, serial_out.c_str());
+}
+
+static void expect_no_ntp(const char* name)
+{
+  CHECK(wall_clock_source() == CLOCK_NONE, "%s: clock set by %s", name, wall_clock_source_name(wall_clock_source()));
+  CHECK(!esp.udp_open, "%s: UDP link left open", name);
+}
+#endif
 
 static void expect_server(const char* name)
 {
@@ -504,6 +633,10 @@ int main(void)
   CHECK(r.ip == "192.168.10.9", "No SSID: IP \"%s\"", r.ip.c_str());
   CHECK(r.hostname.empty() && esp.mdns_host.empty(), "No SSID: mDNS \"%s\"", r.hostname.c_str());
   expect_server("No SSID");
+#ifdef CLOCK_NTP
+  expect_no_ntp("No SSID");
+  CHECK(esp.ntp_requests == 0, "No SSID: asked the time server as an access point");
+#endif
   base = r.seconds;
 
   /*
@@ -520,6 +653,36 @@ int main(void)
   CHECK(serial_out.find("reachable as FET-WODEN.local") != std::string::npos, "Joining: name not logged\n%s", serial_out.c_str());
   CHECK(esp.sleep == 0, "Joining: modem sleep left on");
   expect_server("Joining");
+#ifdef CLOCK_NTP
+  expect_ntp("Joining", 1);
+
+  /*
+   * pool.ntp.org on a network without internet, losing an answer, never
+   * answering, or saying go away: joined and serving either way
+   */
+  {
+    static const char* name[] = {"", "No internet", "NTP answer lost", "NTP silent", "NTP kiss of death"};
+    for ( int ntp = NTP_NO_NET; ntp <= NTP_KOD; ntp++ )
+    {
+      Network n = range;
+      n.ntp = ntp;
+      r = start("RangeNet", "secret99", n);
+      CHECK(esp.joined && r.ip == "192.168.1.57", "%s: not joined, IP \"%s\"", name[ntp], r.ip.c_str());
+      CHECK(r.seconds <= base + 9, "%s: took %lu s more than without", name[ntp], r.seconds - base);
+      expect_server(name[ntp]);
+      if ( ntp == NTP_LOST_ONCE )
+      {
+        expect_ntp(name[ntp], 2);
+      }
+      else
+      {
+        expect_no_ntp(name[ntp]);
+        CHECK(serial_out.find("No time of day") != std::string::npos, "%s: not logged\n%s", name[ntp], serial_out.c_str());
+      }
+      printf("  %s: %d NTP requests, start-up %lu s\n", name[ntp], esp.ntp_requests, r.seconds);
+    }
+  }
+#endif
 
   /*
    * The esp01 announces WIFI CONNECTED / GOT IP / DISCONNECT during setup
@@ -616,7 +779,10 @@ int main(void)
     shot.xphys_mm = 3.5;
     shot.yphys_mm = -1.25;
     shot.timer_count[N] = 168; shot.timer_count[E] = 0; shot.timer_count[S] = 73; shot.timer_count[W] = 158;
-    shot.shot_time = 1234;
+    shot.shot_time = 1250260800UL;                // TEST 29 puts micros() here: "time":1250260.80 after 1000 s up
+#ifdef CLOCK_NTP
+    shot.shot_ms = 1500;                          // Before the clock was set
+#endif
 
     const char* what[] = {"Score", "Miss", "Long message"};
     for ( int m = 0; m != 3; m++ )
@@ -639,6 +805,16 @@ int main(void)
         }
         output_end();
       }
+#ifdef CLOCK_NTP
+      if ( m < 2 )
+      {
+        char utc[64];
+        sprintf(utc, "\"utc\":%lu, \"clock\":\"ntp\"", wall_clock_at(shot.shot_ms));
+        CHECK(serial_out.find(utc) != std::string::npos, "%s: no %s\n%s", what[m], utc, serial_out.c_str());
+        long long error_ms = (long long)wall_clock_at(shot.shot_ms) * 1000 - (long long)TRUE_TIME_MS(shot.shot_ms);
+        CHECK(error_ms > -1000 && error_ms <= 0, "%s: shot time %lld ms off", what[m], error_ms);
+      }
+#endif
       int sends = count_sends();
       CHECK(serial_out.size() > 20 && esp.sent_to[0] == serial_out && esp.sent_to[2] == serial_out,
             "%s: PC got\n%s\nUSB got\n%s", what[m], esp.sent_to[0].c_str(), serial_out.c_str());
@@ -664,6 +840,85 @@ int main(void)
     output_to_all(keep_alive);
     CHECK(count_sends() == 2, "Keep alive: %d AT+CIPSEND, not sent at once", count_sends());
   }
+
+#ifdef NTP_RECHECK
+  /*
+   * Every 10 minutes the time server is asked again, without touching
+   * the PC's connection.  This board's oscillator is 0.73 % slow; two
+   * answers 10 minutes apart show it and take it out.
+   */
+  {
+    true_rate = 1.0073;
+    start("RangeNet", "secret99", range);
+    esp01_connect[0] = true;
+    auto run_for = [](unsigned long ms) { while ( ms-- ) { tick(); esp.deliver(); esp.ready.clear(); } };
+    auto starts = []() { int n = 0; for ( const std::string& c : esp.commands ) n += c.compare(0, 11, "AT+CIPSTART") == 0; return n; };
+    auto error_ms = []() { return (long long)wall_clock_unix_ms_at(now_ms) - (long long)TRUE_TIME_MS(now_ms); };
+
+    run_for(5UL * 60 * 1000);
+    esp.commands.clear();
+    esp01_time_check();
+    CHECK(starts() == 0, "Recheck: asked again after 5 minutes");
+    CHECK(error_ms() < -2000, "Recheck: a 0.73 %% slow clock is only %lld ms behind after 5 minutes", error_ms());
+
+    run_for(5UL * 60 * 1000);
+    receives = 0;
+    esp01_time_check();
+    CHECK(starts() == 1 && receives == 1, "Recheck: %d requests, %u receives at 10 minutes", starts(), receives);
+    CHECK(wall_clock_rate() > 7100 && wall_clock_rate() < 7500, "Recheck: rate %ld ppm, not about 7300", wall_clock_rate());
+    for ( const std::string& c : esp.commands )
+    {
+      CHECK(c.compare(0, 11, "AT+CIPSTART") == 0 || c.compare(0, 11, "AT+CIPSEND=") == 0 || c == "AT+CIPCLOSE=4",
+            "Recheck: also sent %s", c.c_str());
+    }
+    CHECK(esp01_connect[0] && esp.closed.empty(), "Recheck: PC disconnected");
+
+    run_for(10UL * 60 * 1000 - 1);
+    CHECK(error_ms() > -100 && error_ms() < 100, "Recheck: %lld ms off 10 minutes after measuring the rate", error_ms());
+    esp01_time_check();
+    CHECK(starts() == 1, "Recheck: asked before 10 minutes were up");
+    run_for(1);
+    esp01_time_check();
+    CHECK(starts() == 2, "Recheck: %d requests after 20 minutes, not 2", starts());
+    printf("  Recheck: clock rate %ld ppm, %lld ms off after 20 minutes\n", wall_clock_rate(), error_ms());
+
+    /*
+     * No answer at 30 minutes: ask again a minute later, not 10
+     */
+    esp.network.ntp = NTP_SILENT;
+    run_for(NTP_RECHECK);
+    esp01_time_check();
+    CHECK(starts() == 3 && esp01_ntp_failures == 1, "Retry: %d requests, %u failures", starts(), esp01_ntp_failures);
+    esp.network.ntp = NTP_GOOD;
+    run_for(NTP_RETRY);
+    esp01_time_check();
+    CHECK(starts() == 4 && esp01_ntp_failures == 0, "Retry: not asked again after a minute (%d requests)", starts());
+    CHECK(error_ms() > -100 && error_ms() < 100, "Retry: %lld ms off", error_ms());
+    true_rate = 1.0;
+
+    /*
+     * No internet: stop after 3 failures, so the scores are not held up
+     */
+    Network offline = range;
+    offline.ntp = NTP_NO_NET;
+    start("RangeNet", "secret99", offline);
+    for ( int i = 0; i != 5; i++ )
+    {
+      run_for(NTP_RECHECK);
+      esp01_time_check();
+    }
+    CHECK(starts() == 3, "No internet: %d tries in an hour, not 3", starts());
+    CHECK(esp01_ntp_failures == 3, "No internet: %u failures", esp01_ntp_failures);
+
+    /*
+     * Not on a joined network: never asked
+     */
+    start("", "", range);
+    run_for(NTP_RECHECK);
+    esp01_time_check();
+    CHECK(starts() == 0, "No SSID: asked the time server");
+  }
+#endif
 
   /*
    * Token ring: the esp01 is left alone

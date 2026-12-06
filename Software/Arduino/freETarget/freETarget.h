@@ -90,6 +90,7 @@ struct shot_r
   unsigned int face_strike;     // Recording of face strike
   unsigned int sensor_status;   // Triggering register
   unsigned long shot_time;      // Shot time since start of after tabata start
+  unsigned long shot_ms;        // millis() when the shot was captured, for the time of day
 };
 
 typedef struct shot_r shot_record_t;

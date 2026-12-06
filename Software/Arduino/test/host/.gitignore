@@ -12,3 +12,7 @@ test_esp01.dSYM/
 esp01_host.inc
 esp01_gpio_host.inc
 esp01_score_host.inc
+esp01_clock_host.inc
+test_wall_clock
+test_wall_clock.dSYM/
+clock_host.inc

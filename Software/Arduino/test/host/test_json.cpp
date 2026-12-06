@@ -28,6 +28,13 @@ EEPROMStub  EEPROM;
 #include "mechanical.h"
 #include "diag_tools.h"
 #include "timer.h"
+#if __has_include("wall_clock.h")               // Sketches with the time of day
+#include "wall_clock.h"
+static long         time_seen;
+static unsigned int time_calls;
+void wall_clock_from_client(int) { time_seen = json_long; time_calls++; }
+void wall_clock_show(char* s) { *s = 0; }
+#endif
 
 /*
  * What the rest of the sketch provides
@@ -144,6 +151,18 @@ int main(void)
   unsigned int writes = eeprom_writes;
   command("{\"WIFI_SSID\":\"Range Wifi\"}");
   CHECK(eeprom_writes == writes, "%u EEPROM writes for the same SSID", eeprom_writes - writes);
+
+#ifdef CLOCK_NTP
+  /*
+   * {"TIME": <Unix seconds>} is too big for an int.  PAPER_TIME is not TIME.
+   */
+  command("{\"TIME\": 1796587902}");
+  CHECK(time_calls == 1 && time_seen == 1796587902L, "TIME: %u calls, %ld", time_calls, time_seen);
+  command("{\"TIME\":0}");
+  CHECK(time_calls == 2 && time_seen == 0, "TIME 0: %u calls, %ld", time_calls, time_seen);
+  command("{\"PAPER_TIME\":60}");
+  CHECK(time_calls == 2 && json_paper_time == 60, "PAPER_TIME: %u TIME calls, PAPER_TIME %d", time_calls, json_paper_time);
+#endif
 
   /*
    * A '?' shows the status and reports that input was read

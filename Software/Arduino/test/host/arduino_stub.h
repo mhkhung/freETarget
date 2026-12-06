@@ -24,6 +24,7 @@ typedef uint8_t byte;
 #define memcpy_P memcpy
 #define strlen_P strlen
 #define strcmp_P strcmp
+#define strcpy_P strcpy
 #define PI 3.14159265358979
 #define HEX 16
 #define INPUT_PULLUP 2

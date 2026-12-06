@@ -9,13 +9,22 @@ CXX    ?= c++
 SKETCH ?= ../../freETarget
 CXXFLAGS := -std=c++11 -g -I. -Istub -I$(SKETCH) -fsanitize=address,undefined -w
 
+# wall_clock.ino, or nothing in sketches from before the time of day
+CLOCK_EXTRACT = if [ -f $(SKETCH)/wall_clock.ino ]; then python3 extract.py $(SKETCH) wall_clock \
+	          wall_clock_unix_ms wall_clock_ms wall_clock_src wall_clock_ppm wall_clock_ntp_unix_ms wall_clock_ntp_millis \
+	          wall_clock_ntp_valid WALL_CLOCK_RATE_MIN WALL_CLOCK_RATE_MAX days_from_civil civil_from_days wall_clock_earliest \
+	          wall_clock_unix_ms_at wall_clock_set wall_clock_at wall_clock_rate wall_clock_source wall_clock_source_name \
+	          wall_clock_from_client wall_clock_show; \
+	        else true; fi
+
 .PHONY: test clean
 
-test: test_json test_compute_hit test_nonvol test_esp01
+test: test_json test_compute_hit test_nonvol test_esp01 $(if $(wildcard $(SKETCH)/wall_clock.ino),test_wall_clock)
 	./test_json
 	./test_compute_hit
 	./test_nonvol
 	./test_esp01
+	$(if $(wildcard $(SKETCH)/wall_clock.ino),./test_wall_clock)
 
 test_json: test_json.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.ino $(SKETCH)/*.h)
 	python3 extract.py $(SKETCH) > json_host.inc
@@ -32,13 +41,21 @@ test_nonvol: test_nonvol.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.in
 test_esp01: test_esp01.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.ino $(SKETCH)/*.h)
 	python3 extract.py $(SKETCH) esp-01 esp01_init esp01_reset esp01_is_present wait_message_t wait_message esp01_waitOK \
 	        esp01_join? esp01_start_AP? esp01_print_escaped? esp01_start_mDNS? esp01_hostname? esp01_myIP \
-	        MAX_RETRY SEND_OFF SEND_BUSY SEND_WAIT SEND_ERROR esp01_close esp01_send > esp01_host.inc
+	        MAX_RETRY SEND_OFF SEND_BUSY SEND_WAIT SEND_ERROR esp01_close esp01_send \
+	        NTP_SIZE? NTP_TX_TIME? NTP_TO_UNIX? NTP_TRIES? NTP_WAIT? esp01_ntp? esp01_wait_for? \
+	        NTP_RECHECK? NTP_RETRY? NTP_MAX_FAILURES? esp01_time_check? esp01_set_time? > esp01_host.inc
+	$(CLOCK_EXTRACT) > esp01_clock_host.inc
 	python3 extract.py $(SKETCH) gpio WIFI_BATCH_SIZE? wifi_batch? wifi_batch_len? wifi_batch_depth? \
 	        wifi_send_all? wifi_flush? output_begin? output_end? output_to_all > esp01_gpio_host.inc
-	python3 extract.py $(SKETCH) compute_hit send_score send_miss > esp01_score_host.inc
+	python3 extract.py $(SKETCH) compute_hit send_utc? send_score send_miss > esp01_score_host.inc
 	$(CXX) $(CXXFLAGS) -o $@ test_esp01.cpp
+
+test_wall_clock: test_wall_clock.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.ino $(SKETCH)/*.h)
+	$(CLOCK_EXTRACT) > clock_host.inc
+	$(CXX) $(CXXFLAGS) -o $@ test_wall_clock.cpp
 
 clean:
 	rm -rf test_json test_json.dSYM json_host.inc test_compute_hit test_compute_hit.dSYM compute_hit_host.inc \
 	       test_nonvol test_nonvol.dSYM nonvol_host.inc \
-	       test_esp01 test_esp01.dSYM esp01_host.inc esp01_gpio_host.inc esp01_score_host.inc
+	       test_esp01 test_esp01.dSYM esp01_host.inc esp01_gpio_host.inc esp01_score_host.inc esp01_clock_host.inc \
+	       test_wall_clock test_wall_clock.dSYM clock_host.inc

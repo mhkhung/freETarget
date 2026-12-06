@@ -31,6 +31,7 @@ const json_message* json_entry(unsigned int i, json_message* e); // Copy JSON[i]
 #define IS_FLOAT      4       // Value is a floating point number
 #define IS_DOUBLE     5       // Value is a double
 #define IS_FIXED      6       // The value cannot be changed
+#define IS_INT32      7       // 32 bit value, passed to the handler in json_long
 
 void reset_JSON(void);            // Clear the JSON input buffer
 bool read_JSON(void);             // Scan the serial port looking for JSON input

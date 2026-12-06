@@ -18,6 +18,7 @@
 #include "esp-01.h"
 #include "timer.h"
 #include "token.h"
+#include "wall_clock.h"
 
 shot_record_t record[SHOT_STRING];          //Array of shot records
 volatile unsigned int this_shot;            // Index into the shot array  
@@ -199,6 +200,10 @@ void loop()
   {
     case TOKEN_WIFI:
       esp01_receive();
+      if ( (state == WAIT) && (this_shot == last_shot) )  // Waiting, nothing to score
+      {
+        esp01_time_check();             // Keep the time of day right
+      }
       break;
 
     case TOKEN_MASTER:

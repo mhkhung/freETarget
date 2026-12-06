@@ -1440,6 +1440,7 @@ void aquire(void)
   stop_timers();                                    // Stop the counters
   read_timers(&record[this_shot].timer_count[0]);   // Record this count
   record[this_shot].shot_time = FULL_SCALE - in_shot_timer; // Capture the time into the shot
+  record[this_shot].shot_ms   = millis();           // and the time of day (see wall_clock_at())
   record[this_shot].face_strike = face_strike;      // Record if it's a face strike
   record[this_shot].sensor_status = is_running();   // Record the sensor status
   record[this_shot].shot_number = shot_number++;    // Record the shot number and increment

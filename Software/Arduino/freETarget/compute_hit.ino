@@ -9,6 +9,7 @@
  *---------------------------------------------------------------*/
 #include "freETarget.h"
 #include "json.h"
+#include "wall_clock.h"
 
 #define THRESHOLD (0.001)
 
@@ -29,6 +30,7 @@ static sensor_t* const sensor_list = sensor;  // find_xy_3D()'s argument hides s
 unsigned int  pellet_calibre;     // Time offset to compensate for pellet diameter
 
 static void remap_target(double* x, double* y);  // Map a club target if used
+static void send_utc(shot_record_t* shot);        // Add the time of day to the score
 static void dopper_fade(shot_record_t* record, sensor_t sensor[]);      // Take care of a fading signal
 static int  adjust_clocks( shot_record_t* shot, sensor_t sensor[]);     // Adjust the clocks
 static void target_geometry( shot_record_t* shot, sensor_t sensor[]);   // Work out the target geometyr
@@ -764,6 +766,7 @@ void send_score
   dtostrf((float)shot->shot_time/(float)(ONE_SECOND), 2, 2, str_c );
   sprintf_P(str, PSTR(", \"time\":%s "), str_c);
   output_to_all(str);
+  send_utc(shot);
 #endif
 
 #if ( S_SCORE )
@@ -915,6 +918,7 @@ void send_miss
   dtostrf((float)shot->shot_time/(float)(ONE_SECOND), 2, 2, str_c );
   sprintf_P(str, PSTR(", \"time\":%s "), str_c);
   output_to_all(str);
+  send_utc(shot);
 #endif
 
 
@@ -951,6 +955,33 @@ void send_miss
   return;
 }
 
+
+/*----------------------------------------------------------------
+ *
+ * function: send_utc
+ *
+ * brief:    Add the time of day of the shot to the score
+ *
+ * return:   Nothing
+ *
+ *----------------------------------------------------------------
+ *
+ * Only once the clock has been set, as on the ESP32:
+ *
+ *   , "utc":1796587902, "clock":"ntp"
+ *
+ *--------------------------------------------------------------*/
+static void send_utc(shot_record_t* shot)
+{
+  char str[48];
+
+  if ( wall_clock_source() != CLOCK_NONE )
+  {
+    sprintf_P(str, PSTR(", \"utc\":%lu, \"clock\":\"%s\" "), wall_clock_at(shot->shot_ms), wall_clock_source_name(wall_clock_source()));
+    output_to_all(str);
+  }
+  return;
+}
 
 /*----------------------------------------------------------------
  *
