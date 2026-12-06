@@ -7,8 +7,8 @@ literals; this does the same for the code it takes.  Usage:
     python3 extract.py <sketch folder> nonvol update_nonvol > nonvol_host.inc
     python3 extract.py <sketch folder> esp-01 wait_message esp01_join? ... > esp01_host.inc
 
-Names may be functions, typedef structs, tables or #defines; a trailing ? means the
-sketch may not have it.
+Names may be functions, typedef structs, tables, static variables or
+#defines; a trailing ? means the sketch may not have it.
 """
 import re
 import sys
@@ -19,17 +19,18 @@ source = (Path(sys.argv[1]) / (part + ".ino")).read_text()
 source = re.sub(r"^#include[^\n]*", "", source, flags=re.MULTILINE)
 source = re.sub(r"(\d)d\b", r"\1", source)                    # 180.0d -> 180.0
 
-if part not in ("json", "compute_hit"):          # Just the functions, types, tables and constants named
+if part not in ("json", "compute_hit") or len(sys.argv) > 3:   # Just the functions, types, tables and constants named
     for name in sys.argv[3:]:
         optional = name.endswith("?")            # Not in older sketches
         name = name.rstrip("?")
         for pattern in (r"^#define %s\b[^\n]*",                                            # Constant
-                        r"^(?:static )?[A-Za-z][\w \*]*\b%s\s*\([^;{]*?\)\s*\{.*?^\}",    # Function
+                        r"^([ \t]*)(?:static )?[A-Za-z][\w \*]*\b%s\s*\([^;{]*?\)\s*\{.*?^\1\}",  # Function
                         r"^typedef struct\s*\{.*?^\}\s*%s;",                             # Type
-                        r"^(?:static )?[\w ]+\b%s\[\]\s*=\s*\{.*?\};"):                   # Table
+                        r"^(?:static )?[\w ]+\b%s\[\]\s*=\s*\{.*?\};",                    # Table
+                        r"^static [\w ]+\b%s\b[^;(]*;"):                                # Variable
             found = re.search(pattern % name, source, re.MULTILINE | re.DOTALL)
             if found:
-                print(found.group())
+                print(found.group(0))
                 break
         else:
             if not optional:

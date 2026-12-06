@@ -746,6 +746,7 @@ void send_score
 /* 
  *  Display the results
  */
+  output_begin();                         // One WiFi send for the whole message
   sprintf_P(str, PSTR("\r\n{"));
   output_to_all(str);
   
@@ -832,6 +833,7 @@ void send_score
 
   sprintf_P(str, PSTR("}\r\n"));
   output_to_all(str);
+  output_end();
   
 /*
  * All done, return
@@ -893,6 +895,7 @@ void send_miss
 /* 
  *  Display the results
  */
+  output_begin();                         // One WiFi send for the whole message
   sprintf_P(str, PSTR("\r\n{"));
   output_to_all(str);
   
@@ -937,6 +940,7 @@ void send_miss
 
   sprintf_P(str, PSTR("}\n\r"));
   output_to_all(str);
+  output_end();
 
 /*
  * All done, go home

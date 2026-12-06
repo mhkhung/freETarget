@@ -32,6 +32,8 @@ void multifunction_switch(void);                          // Handle the actions 
 void multifuction_display(void);                          // Display the MFS settings
 void multifunction_wait_open(void);                       // Wait for both multifunction switches to be open
 void output_to_all(char* s);                              // Multipurpose driver
+void output_begin(void);                                  // Collect WiFi output until output_end()
+void output_end(void);                                    // Send what was collected
 void char_to_all(char ch);                                // Output a single character
 void digital_test(void);                                  // Execute the digital test
 void paper_on_off(bool on);                               // Turn the motor on or off

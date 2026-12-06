@@ -14,6 +14,7 @@
  * time.
  */
 #include <deque>
+#include <map>
 #include <set>
 #include <vector>
 #include "arduino_stub.h"
@@ -29,6 +30,20 @@ EEPROMStub   EEPROM;
 #include "token.h"
 #include "gpio.h"
 #include "diag_tools.h"
+#include "compute_hit.h"
+#include "analog_io.h"
+
+/*
+ * The display port gets its own capture, so serial_out is just USB
+ */
+struct DisplayStub
+{
+  std::string out;
+  void print(const char* s) { out += s; }
+};
+static DisplayStub display_port;
+#undef  DISPLAY_SERIAL
+#define DISPLAY_SERIAL display_port
 
 /*
  * Simulated time: one tick each time the sketch finds nothing to read
@@ -88,6 +103,8 @@ struct FakeEsp
   int                      sleep = 1;           // 1: modem sleep, the esp01's default as a station
   int                      data_left;           // Bytes still to come after >
   std::string              sent;                // What reached the PC
+  std::map<int, std::string> sent_to;           // The same, by connection
+  int                      data_conn;           // Connection the bytes after > are for
   std::vector<int>         closed;              // Connections closed with AT+CIPCLOSE
   std::string              joined_ssid, joined_pwd, ap_ssid, mdns_host;
 
@@ -126,6 +143,7 @@ struct FakeEsp
     if ( data_left > 0 )                        // After >, the bytes of an AT+CIPSEND
     {
       sent += c;
+      sent_to[data_conn] += c;
       if ( --data_left == 0 && network.link == LINK_GOOD )
       {
         send(5, "\r\nRecv bytes\r\n\r\nSEND OK\r\n");
@@ -297,6 +315,7 @@ struct FakeEsp
       }
       send(1, "\r\nOK\r\n> ");
       data_left = len;                          // The next len bytes are data, acknowledged or not
+      data_conn = connection;
       return;
     }
     if ( cmd.compare(0, 12, "AT+CIPCLOSE=") == 0 )
@@ -391,6 +410,41 @@ static void esp01_start_mDNS(void);
 void esp01_close(unsigned int connection);
 
 #include "esp01_host.inc"
+
+/*
+ * What send_score() and send_miss() need from elsewhere
+ */
+int      json_sensor_angle;
+int      json_target_type;
+int      json_send_miss = 1;
+int      my_ring = TOKEN_UNDEF, whos_ring = TOKEN_UNDEF;
+volatile unsigned long gpt;
+sensor_t sensor[4];
+int      token_take(void) { return 0; }
+void     token_poll(void) {}
+int      token_give(void) { return 0; }
+int      token_available(void) { return 0; }
+void     remap_target(double* x, double* y) { (void)x; (void)y; }
+double   temperature_C(void) { return 21.5; }
+int      analogRead(int) { return 250; }
+
+#include "esp01_gpio_host.inc"
+#ifndef WIFI_BATCH_SIZE                         // Sketches before WiFi batching
+#define WIFI_BATCH_SIZE 2
+void output_begin(void) {}
+void output_end(void) {}
+#endif
+#include "esp01_score_host.inc"
+
+static int count_sends(void)
+{
+  int n = 0;
+  for ( const std::string& c : esp.commands )
+  {
+    n += c.compare(0, 11, "AT+CIPSEND=") == 0;
+  }
+  return n;
+}
 
 /*
  * Run esp01_init() and ask for the IP address
@@ -551,6 +605,67 @@ int main(void)
   }
 
   /*
+   * A score, a miss and a long message to PCs on connections 0 and 2.
+   * Each PC gets exactly what went out over USB, in one AT+CIPSEND per
+   * PC for a score or a miss.
+   */
+  {
+    shot_record_t shot;
+    memset(&shot, 0, sizeof(shot));
+    shot.shot_number = 7;
+    shot.xphys_mm = 3.5;
+    shot.yphys_mm = -1.25;
+    shot.timer_count[N] = 168; shot.timer_count[E] = 0; shot.timer_count[S] = 73; shot.timer_count[W] = 158;
+    shot.shot_time = 1234;
+
+    const char* what[] = {"Score", "Miss", "Long message"};
+    for ( int m = 0; m != 3; m++ )
+    {
+      start("RangeNet", "secret99", range);
+      esp01_connect[0] = esp01_connect[2] = true;
+      esp.commands.clear();
+      serial_out.clear();
+      display_port.out.clear();
+      if ( m == 0 ) send_score(&shot);
+      if ( m == 1 ) send_miss(&shot);
+      if ( m == 2 )
+      {
+        output_begin();
+        for ( int line = 0; line != 40; line++ )
+        {
+          char s[64];
+          sprintf(s, "\"LINE_%02d\": %d, \r\n", line, line * 1000);
+          output_to_all(s);
+        }
+        output_end();
+      }
+      int sends = count_sends();
+      CHECK(serial_out.size() > 20 && esp.sent_to[0] == serial_out && esp.sent_to[2] == serial_out,
+            "%s: PC got\n%s\nUSB got\n%s", what[m], esp.sent_to[0].c_str(), serial_out.c_str());
+      CHECK(esp.sent_to.count(1) == 0, "%s: sent to connection 1, which has no PC", what[m]);
+      CHECK(display_port.out == serial_out, "%s: display port got something else", what[m]);
+      if ( m < 2 )
+      {
+        CHECK(sends == 2, "%s: %d AT+CIPSEND for 2 PCs, not 1 each", what[m], sends);
+      }
+      else
+      {
+        int pieces = (int)(serial_out.size() + WIFI_BATCH_SIZE - 2) / (WIFI_BATCH_SIZE - 1);
+        CHECK(sends == 2 * pieces, "%s: %zu bytes in %d AT+CIPSEND for 2 PCs, not %d each", what[m], serial_out.size(), sends, pieces);
+      }
+      printf("  %s: %zu bytes, %d AT+CIPSEND for 2 PCs\n", what[m], serial_out.size(), sends);
+    }
+
+    /*
+     * Outside output_begin() and output_end() a piece goes at once
+     */
+    esp.commands.clear();
+    char keep_alive[] = "{\"KEEP_ALIVE\":3}";
+    output_to_all(keep_alive);
+    CHECK(count_sends() == 2, "Keep alive: %d AT+CIPSEND, not sent at once", count_sends());
+  }
+
+  /*
    * Token ring: the esp01 is left alone
    */
   esp.reset(range);
@@ -560,7 +675,8 @@ int main(void)
 
   if ( failures == 0 )
   {
-    printf("PASS: WiFi joins WIFI_SSID as FET-<name>.local, escapes , \" and \\, falls back to FET-<name> when it can't join, and gives up a stuck send within 8 s\n");
+    printf("PASS: WiFi joins WIFI_SSID as FET-<name>.local, escapes , \" and \\, falls back to FET-<name> when it can't join, gives up a stuck send within 8 s,\n"
+           "      and sends a score to each PC in one piece\n");
   }
   return failures != 0;
 }

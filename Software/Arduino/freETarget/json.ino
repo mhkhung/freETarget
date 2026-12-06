@@ -506,6 +506,8 @@ void show_echo(void)
   unsigned int i, j;
   char   s[512], str_c[32];   // String holding buffers
 
+  output_begin();                         // Few WiFi sends for the whole message
+
   if ( (json_token == TOKEN_WIFI) || (my_ring == TOKEN_UNDEF) )
   {
     sprintf_P(s, PSTR("\r\n{\r\n\"NAME\":\"%s\", \r\n"), namesensor[json_name_id]);
@@ -651,6 +653,7 @@ void show_echo(void)
   
   sprintf_P(s, PSTR("}\r\n")); 
   output_to_all(s);
+  output_end();
   
 /*
  *  All done, return

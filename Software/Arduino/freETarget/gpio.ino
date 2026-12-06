@@ -1268,9 +1268,64 @@ int json_spool_available(void)
   return;
  }
  
+/*
+ * WiFi batching.  Each esp01_send() is an AT+CIPSEND and a wait for
+ * the PC to acknowledge, so a score sent piece by piece took 11 WiFi
+ * round trips.  Between output_begin() and output_end() the WiFi text
+ * is collected here and sent in one go, or sooner if it fills up.
+ * USB and the display port still get each piece at once.
+ */
+#define WIFI_BATCH_SIZE 512                 // Bytes collected before sending (esp01 takes up to 2048)
+
+static char         wifi_batch[WIFI_BATCH_SIZE];
+static unsigned int wifi_batch_len;         // Bytes waiting in wifi_batch
+static unsigned int wifi_batch_depth;       // Nested output_begin() calls
+
+static void wifi_send_all(char* str)
+{
+  unsigned int i;
+
+  for (i=0; i != esp01_N_CONNECT; i++ )
+  {
+    esp01_send(str, i);
+  }
+  return;
+}
+
+static void wifi_flush(void)
+{
+  if ( wifi_batch_len != 0 )
+  {
+    wifi_batch[wifi_batch_len] = 0;
+    wifi_batch_len = 0;
+    wifi_send_all(wifi_batch);
+  }
+  return;
+}
+
+void output_begin(void)
+{
+  wifi_batch_depth++;
+  return;
+}
+
+void output_end(void)
+{
+  if ( wifi_batch_depth != 0 )
+  {
+    wifi_batch_depth--;
+  }
+  if ( wifi_batch_depth == 0 )
+  {
+    wifi_flush();
+  }
+  return;
+}
+
  void output_to_all(char *str)
  {
   unsigned int i, j;              // Iteration Counter
+  unsigned int len;               // Length of str
   
   Serial.print(str);              // Main USB port
   DISPLAY_SERIAL.print(str);      // Display Serial Port
@@ -1280,10 +1335,24 @@ int json_spool_available(void)
  */
   if ( esp01_is_present() )       // WiFi Port
   {
-    for (i=0; i != esp01_N_CONNECT; i++ )
+    if ( wifi_batch_depth == 0 )  // Not collecting, send it now
     {
-      esp01_send(str, i);
+      wifi_send_all(str);
+      return;
     }
+
+    len = strlen(str);
+    if ( (wifi_batch_len + len) >= WIFI_BATCH_SIZE ) // No room, send what is there
+    {
+      wifi_flush();
+    }
+    if ( len >= WIFI_BATCH_SIZE )   // Too big to collect at all
+    {
+      wifi_send_all(str);
+      return;
+    }
+    memcpy(&wifi_batch[wifi_batch_len], str, len);
+    wifi_batch_len += len;
     return;
   }
 
