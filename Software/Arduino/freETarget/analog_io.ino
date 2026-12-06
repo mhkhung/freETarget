@@ -353,7 +353,7 @@ double temperature_C(void)
     }
     dtostrf(json_vset, 4, 2, svset );
     dtostrf((double)vref_raw * 5.0 / 1023.0, 4, 2, svref);
-    sprintf(s, "\r\nDesired: %s VREF: %s as read %d wanted %d error %d PWM %d", svset, svref, vref_raw, vref_desired, vref_error, pwm);
+    sprintf_P(s, PSTR("\r\nDesired: %s VREF: %s as read %d wanted %d error %d PWM %d"), svset, svref, vref_raw, vref_desired, vref_error, pwm);
     output_to_all(s);
     
     if ( abs(vref_error) <= 2 )
@@ -366,7 +366,7 @@ double temperature_C(void)
     cycle_count++;
     if ( cycle_count > 100 )
     {
-      sprintf(s, "\r\nvset_PWM exceeded.  Set value using CAL function and try again");
+      sprintf_P(s, PSTR("\r\nvset_PWM exceeded.  Set value using CAL function and try again"));
       output_to_all(s);;
       return;
     }
@@ -375,7 +375,7 @@ double temperature_C(void)
  /*
   * Got the right control value, sa it and exit
   */
-    sprintf(s, "\r\nDone\r\n");
+    sprintf_P(s, PSTR("\r\nDone\r\n"));
     output_to_all(s);
     json_vset_PWM = pwm;
     EEPROM.put(NONVOL_VSET, json_vset_PWM);

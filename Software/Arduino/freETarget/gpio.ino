@@ -945,7 +945,7 @@ static void sw_state
       set_LED_PWM_now(json_LED_PWM);      // and leave it on
       power_save = (long)json_power_save * 60L * (long)ONE_SECOND; // and resets the power save time
       json_power_save += 30;      
-      sprintf(s, "\r\n{\LED_PWM\": %d}\n\r", json_power_save);
+      sprintf_P(s, PSTR("\r\n{\LED_PWM\": %d}\n\r"), json_power_save);
       output_to_all(s);  
         break;
         
@@ -982,7 +982,7 @@ static void sw_state
       }
       set_LED_PWM_now(json_LED_PWM);      // Set the brightness
       EEPROM.put(NONVOL_LED_PWM, json_LED_PWM);   
-      sprintf(s, "\r\n{\LED_BRIGHT\": %d}\n\r", json_LED_PWM);
+      sprintf_P(s, PSTR("\r\n{\LED_BRIGHT\": %d}\n\r"), json_LED_PWM);
       output_to_all(s);  
       break;
 
@@ -1071,11 +1071,11 @@ void multifunction_display(void)
 {
   char s[128];                          // Holding string
 
-  sprintf(s, "\"MFS_TAP1\": \"%s\",\n\r\"MFS_TAP2\": \"%s\",\n\r\"MFS_HOLD1\": \"%s\",\n\r\"MFS_HOLD2\": \"%s\",\n\r\"MFS_HOLD12\": \"%s\",\n\r", 
+  sprintf_P(s, PSTR("\"MFS_TAP1\": \"%s\",\n\r\"MFS_TAP2\": \"%s\",\n\r\"MFS_HOLD1\": \"%s\",\n\r\"MFS_HOLD2\": \"%s\",\n\r\"MFS_HOLD12\": \"%s\",\n\r"), 
   mfs_text[TAP1(json_multifunction)], mfs_text[TAP2(json_multifunction)], mfs_text[HOLD1(json_multifunction)], mfs_text[HOLD2(json_multifunction)], mfs_text[HOLD12(json_multifunction)]);
   output_to_all(s);  
 
-  sprintf(s, "\"MFS_CONFIG\": \"%s\",\n\r\"MFS_DIAG\": \"%s\",\n\r", 
+  sprintf_P(s, PSTR("\"MFS_CONFIG\": \"%s\",\n\r\"MFS_DIAG\": \"%s\",\n\r"), 
   mfs2_text[HOLD1(json_multifunction2)], mfs2_text[HOLD2(json_multifunction2)]);
   output_to_all(s);  
   

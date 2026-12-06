@@ -15,6 +15,15 @@
 
 typedef uint8_t byte;
 #define F(s) (s)
+#define PSTR(s) (s)                                     // Flash and RAM are one on a computer
+#define PROGMEM
+#define sprintf_P sprintf
+#define pgm_read_byte(p) (*(const uint8_t *)(p))
+#define pgm_read_word(p) (*(const uint16_t *)(p))
+#define pgm_read_ptr(p)  (*(void * const *)(p))
+#define memcpy_P memcpy
+#define strlen_P strlen
+#define strcmp_P strcmp
 #define PI 3.14159265358979
 #define HEX 16
 #define INPUT_PULLUP 2

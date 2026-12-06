@@ -381,7 +381,7 @@ bool esp01_hostname(char* s)
     return false;
   }
 
-  sprintf(s, "FET-%s.local", namesensor[json_name_id]);
+  sprintf_P(s, PSTR("FET-%s.local"), namesensor[json_name_id]);
   return true;
 }
 
@@ -687,7 +687,7 @@ void esp01_status(void)
   {
     AUX_SERIAL.print(T("+++"));
     delay(ONE_SECOND + ONE_SECOND/10);
-    sprintf(str, "AT+PING=\"192.168.10.%d\"\r\n", i);
+    sprintf_P(str, PSTR("AT+PING=\"192.168.10.%d\"\r\n"), i);
     AUX_SERIAL.print(str);
     Serial.print(str);
     wdt_tick = esp01_MAX_WAITOK;
@@ -1123,7 +1123,7 @@ bool esp01_send
     switch ( send_state[connection] )
     {
       case SEND_OFF:                                      // The ESP is not ready to send, 
-        sprintf(AT_command, "AT+CIPSEND=%d,%d\r\n", connection, len); // Start and lie that we will send 2K of data
+        sprintf_P(AT_command, PSTR("AT+CIPSEND=%d,%d\r\n"), connection, len); // Start and lie that we will send 2K of data
         AUX_SERIAL.print(AT_command);
         timer_new(&wdt_tick, esp01_MAX_WAITOK);           // Remember the starting time
         while ( wdt_tick ) // Wait for the > to come back within a second
@@ -1429,9 +1429,9 @@ void esp01_close
     delay(ONE_SECOND);
       
     esp01_connect[connection] = false;                                 // and discard this connection
-    sprintf(str, "AT+CIPCLOSE=%d\r\n", connection);                    // Close this connection
+    sprintf_P(str, PSTR("AT+CIPCLOSE=%d\r\n"), connection);                    // Close this connection
     AUX_SERIAL.print(str);
-    sprintf(str, "{\"CONNECTION_CLOSE\": %d}\r\n", connection);   // Close this connection
+    sprintf_P(str, PSTR("{\"CONNECTION_CLOSE\": %d}\r\n"), connection);   // Close this connection
     Serial.print(str);
           
 /*

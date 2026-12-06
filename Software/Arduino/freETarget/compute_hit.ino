@@ -746,21 +746,21 @@ void send_score
 /* 
  *  Display the results
  */
-  sprintf(str, "\r\n{");
+  sprintf_P(str, PSTR("\r\n{"));
   output_to_all(str);
   
 #if ( S_SHOT )
   if ( (json_token == TOKEN_WIFI) || (my_ring == TOKEN_UNDEF))
   {
-    sprintf(str, "\"shot\":%d, \"miss\":0, \"name\":\"%s\"", shot->shot_number,  namesensor[json_name_id]);
+    sprintf_P(str, PSTR("\"shot\":%d, \"miss\":0, \"name\":\"%s\""), shot->shot_number,  namesensor[json_name_id]);
   }
   else
   {
-    sprintf(str, "\"shot\":%d, \"name\":\"%d\"", shot->shot_number,  my_ring);
+    sprintf_P(str, PSTR("\"shot\":%d, \"name\":\"%d\""), shot->shot_number,  my_ring);
   }
   output_to_all(str);
   dtostrf((float)shot->shot_time/(float)(ONE_SECOND), 2, 2, str_c );
-  sprintf(str, ", \"time\":%s ", str_c);
+  sprintf_P(str, PSTR(", \"time\":%s "), str_c);
   output_to_all(str);
 #endif
 
@@ -778,19 +778,19 @@ void send_score
 
 #if ( S_XY )
   dtostrf(x, 2, 2, str_c );
-  sprintf(str, ",\"x\":%s", str_c);
+  sprintf_P(str, PSTR(",\"x\":%s"), str_c);
   output_to_all(str);
   dtostrf(y, 2, 2, str_c );
-  sprintf(str, ", \"y\":%s ", str_c);
+  sprintf_P(str, PSTR(", \"y\":%s "), str_c);
   output_to_all(str);
   
   if ( json_target_type > 1 )
   {
     dtostrf(real_x, 2, 2, str_c );
-    sprintf(str, ", \"real_x\":%s ", str_c);
+    sprintf_P(str, PSTR(", \"real_x\":%s "), str_c);
     output_to_all(str);
     dtostrf(real_y, 2, 2, str_c );
-    sprintf(str, ", \"real_y\":%s ", str_c);
+    sprintf_P(str, PSTR(", \"real_y\":%s "), str_c);
     output_to_all(str);
   }
 #endif
@@ -799,10 +799,10 @@ void send_score
   if ( json_token == TOKEN_WIFI )
   {
     dtostrf(radius, 4, 2, str_c );
-    sprintf(str, ", \"r\":%s ", str_c);
+    sprintf_P(str, PSTR(", \"r\":%s "), str_c);
     output_to_all(str);
     dtostrf(angle, 4, 2, str_c );
-    sprintf(str, ", \"a\":%s ", str_c);
+    sprintf_P(str, PSTR(", \"a\":%s "), str_c);
     output_to_all(str);
   }
 #endif
@@ -810,7 +810,7 @@ void send_score
 #if ( S_TIMERS )
   if ( json_token == TOKEN_WIFI )
   {
-    sprintf(str, ", \"N\":%d, \"E\":%d, \"S\":%d, \"W\":%d ", (int)sensor[N].count, (int)sensor[E].count, (int)sensor[S].count, (int)sensor[W].count);
+    sprintf_P(str, PSTR(", \"N\":%d, \"E\":%d, \"S\":%d, \"W\":%d "), (int)sensor[N].count, (int)sensor[E].count, (int)sensor[S].count, (int)sensor[W].count);
     output_to_all(str);
   }
 #endif
@@ -820,17 +820,17 @@ void send_score
   {
     volts = analogRead(V_REFERENCE);
     dtostrf(TO_VOLTS(volts), 2, 2, str_c );
-    sprintf(str, ", \"V_REF\":%s ", str_c);   // No trailing comma: the next field brings its own
+    sprintf_P(str, PSTR(", \"V_REF\":%s "), str_c);   // No trailing comma: the next field brings its own
       output_to_all(str);
     dtostrf(temperature_C(), 2, 2, str_c );
-    sprintf(str, ", \"T\":%s ", str_c);
+    sprintf_P(str, PSTR(", \"T\":%s "), str_c);
     output_to_all(str);
-    sprintf(str, ", \"VERSION\":%s ", SOFTWARE_VERSION);
+    sprintf_P(str, PSTR(", \"VERSION\":%s "), SOFTWARE_VERSION);
     output_to_all(str);
   }
 #endif
 
-  sprintf(str, "}\r\n");
+  sprintf_P(str, PSTR("}\r\n"));
   output_to_all(str);
   
 /*
@@ -893,23 +893,23 @@ void send_miss
 /* 
  *  Display the results
  */
-  sprintf(str, "\r\n{");
+  sprintf_P(str, PSTR("\r\n{"));
   output_to_all(str);
   
  #if ( S_SHOT )
-  sprintf(str, "\"shot\":%d, \"miss\":1, \"name\":\"", shot->shot_number);
+  sprintf_P(str, PSTR("\"shot\":%d, \"miss\":1, \"name\":\""), shot->shot_number);
   output_to_all(str);
   if ( (json_token == TOKEN_WIFI) || (my_ring == TOKEN_UNDEF))
   {
-    sprintf(str, "%s\"", namesensor[json_name_id]);
+    sprintf_P(str, PSTR("%s\""), namesensor[json_name_id]);
   }
   else
   {
-    sprintf(str, "%d\"", my_ring);       // As in send_score()
+    sprintf_P(str, PSTR("%d\""), my_ring);       // As in send_score()
   }
   output_to_all(str);
   dtostrf((float)shot->shot_time/(float)(ONE_SECOND), 2, 2, str_c );
-  sprintf(str, ", \"time\":%s ", str_c);
+  sprintf_P(str, PSTR(", \"time\":%s "), str_c);
   output_to_all(str);
 #endif
 
@@ -917,7 +917,7 @@ void send_miss
 #if ( S_XY )
   if ( json_token == TOKEN_WIFI )
   { 
-    sprintf(str, ", \"x\":1000, \"y\":1000 "); // Off the target: a client that ignores "miss" would score 0,0 as a 10.9
+    sprintf_P(str, PSTR(", \"x\":1000, \"y\":1000 ")); // Off the target: a client that ignores "miss" would score 0,0 as a 10.9
     output_to_all(str);
   }
 
@@ -928,14 +928,14 @@ void send_miss
 #if ( S_TIMERS )
   if ( json_token == TOKEN_WIFI )
   {
-    sprintf(str, ", \"N\":%d, \"E\":%d, \"S\":%d, \"W\":%d ", (int)shot->timer_count[N], (int)shot->timer_count[E], (int)shot->timer_count[S], (int)shot->timer_count[W]);
+    sprintf_P(str, PSTR(", \"N\":%d, \"E\":%d, \"S\":%d, \"W\":%d "), (int)shot->timer_count[N], (int)shot->timer_count[E], (int)shot->timer_count[S], (int)shot->timer_count[W]);
     output_to_all(str);
-    sprintf(str, ", \"face\":%d ", shot->face_strike);
+    sprintf_P(str, PSTR(", \"face\":%d "), shot->face_strike);
     output_to_all(str);
   }
 #endif
 
-  sprintf(str, "}\n\r");
+  sprintf_P(str, PSTR("}\n\r"));
   output_to_all(str);
 
 /*

@@ -19,7 +19,8 @@ EEPROMStub   EEPROM;
 #include "json.h"
 #include "token.h"
 
-const json_message JSON[] = {{0, 0, 0, 0, 0, 0, 0}};
+const json_message JSON[] = {{"", 0, 0, 0, 0, 0, 0}};
+const json_message* json_entry(unsigned int i, json_message* e) { *e = JSON[i]; return e; }
 int  json_paper_time;                           // Not loaded yet when update_nonvol() runs
 bool do_dlt(unsigned int level) { (void)level; return false; }
 

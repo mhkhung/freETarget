@@ -671,7 +671,7 @@ unsigned int finish(void)
   tabata_state = TABATA_OFF;                                      // Reset back to the beginning
   json_tabata_enable = enable;                                    // And enable
 
-  sprintf(str, "{\"TABATA_ENABLED\":%d}\r\n", enable);
+  sprintf_P(str, PSTR("{\"TABATA_ENABLED\":%d}\r\n"), enable);
   output_to_all(str);
 
   
@@ -741,7 +741,7 @@ static long tabata
         {
           tabata_rapid_timer = 30 * ONE_SECOND;
           set_LED_PWM_now(0);             // Turn off the lights
-          sprintf(s, "{\"TABATA_STARTING\":%d}\r\n", (30));
+          sprintf_P(s, PSTR("{\"TABATA_STARTING\":%d}\r\n"), (30));
           output_to_all(s);
           tabata_state = TABATA_REST;
         }
@@ -752,7 +752,7 @@ static long tabata
         {
           tabata_rapid_timer = json_tabata_warn_on * ONE_SECOND;
           set_LED_PWM_now(json_LED_PWM);  //     Turn on the lights
-          sprintf(s, "{\"TABATA_WARN\":%d}\r\n", json_tabata_warn_on);
+          sprintf_P(s, PSTR("{\"TABATA_WARN\":%d}\r\n"), json_tabata_warn_on);
           output_to_all(s);
           tabata_state = TABATA_WARNING;
         }
@@ -774,7 +774,7 @@ static long tabata
         {
           tabata_rapid_timer = json_tabata_warn_off * ONE_SECOND;
           set_LED_PWM_now(0);             // Turn off the lights
-          sprintf(s, "{\"TABATA_DARK\":%d}\r\n", json_tabata_warn_off);
+          sprintf_P(s, PSTR("{\"TABATA_DARK\":%d}\r\n"), json_tabata_warn_off);
           output_to_all(s);
           tabata_state = TABATA_DARK;
         }
@@ -786,7 +786,7 @@ static long tabata
           in_shot_timer = FULL_SCALE;     // Set the timer on
           tabata_rapid_timer = json_tabata_on * ONE_SECOND;
           set_LED_PWM_now(json_LED_PWM);           // Turn on the lights
-          sprintf(s, "{\"TABATA_ON\":%d}\r\n", json_tabata_on);
+          sprintf_P(s, PSTR("{\"TABATA_ON\":%d}\r\n"), json_tabata_on);
           output_to_all(s);
           tabata_state = TABATA_ON;
         }
@@ -796,7 +796,7 @@ static long tabata
         if ( tabata_rapid_timer == 0 )    // Don't do anything unless the time expires
         {
           tabata_rapid_timer = ((long)(json_tabata_rest - json_tabata_warn_on - json_tabata_warn_off) * ONE_SECOND);
-          sprintf(s, "{\"TABATA_OFF\":%d}\r\n", (json_tabata_rest - json_tabata_warn_on - json_tabata_warn_off));
+          sprintf_P(s, PSTR("{\"TABATA_OFF\":%d}\r\n"), (json_tabata_rest - json_tabata_warn_on - json_tabata_warn_off));
           output_to_all(s);
           set_LED_PWM_now(0);             // Turn off the LEDs
           tabata_state = TABATA_REST;
@@ -934,7 +934,7 @@ bool discard_shot(void)
       { 
         random_wait = json_rapid_wait;
       }
-      sprintf(str, "{\"RAPID_WAIT\":%d}\r\n", random_wait); // Use this time 
+      sprintf_P(str, PSTR("{\"RAPID_WAIT\":%d}\r\n"), random_wait); // Use this time 
       output_to_all(str);
       delay(random_wait * ONE_SECOND);
     }
@@ -956,7 +956,7 @@ bool discard_shot(void)
 /*
  * All done, return
  */
-  sprintf(str, "{\"RAPID_ENABLED\":%d}\r\n", enable);             // Confirm it's on
+  sprintf_P(str, PSTR("{\"RAPID_ENABLED\":%d}\r\n"), enable);             // Confirm it's on
   output_to_all(str);
   return;
  }
@@ -990,7 +990,7 @@ void bye(void)
 /*
  * Say Good Night Gracie!
  */
-  sprintf(str, "{\"GOOD_BYE\":0}");
+  sprintf_P(str, PSTR("{\"GOOD_BYE\":0}"));
   output_to_all(str);
   delay(ONE_SECOND);
   tabata_enable(false);             // Turn off any automatic cycles 
@@ -1044,7 +1044,7 @@ void hello(void)
 {
   char str[128];
 
-  sprintf(str, "{\"Hello_World\":0}");
+  sprintf_P(str, PSTR("{\"Hello_World\":0}"));
   output_to_all(str);
   
 /*
@@ -1079,7 +1079,7 @@ void send_keep_alive(void)
 
   if ( esp01_connected() )
   {
-    sprintf(str, "{\"KEEP_ALIVE\":%d}", keep_alive_count++);
+    sprintf_P(str, PSTR("{\"KEEP_ALIVE\":%d}"), keep_alive_count++);
     output_to_all(str);
   }
   return;

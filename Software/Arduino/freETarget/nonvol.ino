@@ -72,6 +72,7 @@ void factory_nonvol
    bool new_serial_number                 // Set in a new serial number if TRUE
   )
 {
+  json_message e;                        // JSON[] entry, copied out of flash
   unsigned int nonvol_init;               // Initialization token
   unsigned int serial_number;             // Board serial number
   char         ch;
@@ -106,9 +107,9 @@ void factory_nonvol
  * Use the JSON table to initialize the local variables
  */
   i=0;
-  while ( JSON[i].token != 0 )
+  while ( json_entry(i, &e)->token[0] != 0 )
   {
-    switch ( JSON[i].convert )
+    switch ( e.convert )
     {
        case IS_VOID:                                        // Variable does not contain anything 
        case IS_FIXED:                                       // Variable cannot be overwritten
@@ -116,38 +117,38 @@ void factory_nonvol
        
        case IS_TEXT:
        case IS_SECRET:
-        Serial.print(T("\r\n")); Serial.print(JSON[i].token); Serial.print(T(" \"\""));
-        if ( JSON[i].non_vol != 0 )
+        Serial.print(T("\r\n")); Serial.print(e.token); Serial.print(T(" \"\""));
+        if ( e.non_vol != 0 )
         {
-          EEPROM.put(JSON[i].non_vol, 0);                    // Zero out the text
+          EEPROM.put(e.non_vol, 0);                    // Zero out the text
         }
         break;
         
       case IS_INT16:
-        x = JSON[i].init_value;                            // Read in the value 
-        Serial.print(T("\r\n")); Serial.print(JSON[i].token); Serial.print(T(" ")); Serial.print(x);
-        if ( JSON[i].non_vol != 0 )
+        x = e.init_value;                            // Read in the value 
+        Serial.print(T("\r\n")); Serial.print(e.token); Serial.print(T(" ")); Serial.print(x);
+        if ( e.non_vol != 0 )
         {
-          EEPROM.put(JSON[i].non_vol, x);                    // Read in the value
+          EEPROM.put(e.non_vol, x);                    // Read in the value
         }
-        if ( JSON[i].value != 0 )
+        if ( e.value != 0 )
         {
-          *JSON[i].value = x;                               // Save the value
+          *e.value = x;                               // Save the value
         }
         break;
 
       case IS_FLOAT:
       case IS_DOUBLE:
-        dx = (double)JSON[i].init_value;
+        dx = (double)e.init_value;
         dtostrf(dx, 2, 2, str );
-        Serial.print(T("\r\n")); Serial.print(JSON[i].token); Serial.print(T(" ")); Serial.print(str);
-        if ( JSON[i].non_vol != 0 )
+        Serial.print(T("\r\n")); Serial.print(e.token); Serial.print(T(" ")); Serial.print(str);
+        if ( e.non_vol != 0 )
         {
-          EEPROM.put(JSON[i].non_vol, dx);                // Read in the value
+          EEPROM.put(e.non_vol, dx);                // Read in the value
         }
-        if ( JSON[i].d_value != 0 )
+        if ( e.d_value != 0 )
         {
-          *JSON[i].d_value = dx;                          // Save the value
+          *e.d_value = dx;                          // Save the value
         }
         break;
     }
@@ -307,6 +308,7 @@ void init_nonvol
  *------------------------------------------------------------*/
 void read_nonvol(void)
 {
+  json_message e;                        // JSON[] entry, copied out of flash
   unsigned int nonvol_init;
   unsigned int  i, j;           // Iteration Counter
   unsigned int  x;              // 16 bit number
@@ -343,28 +345,28 @@ void read_nonvol(void)
  * Use the JSON table to initialize the local variables
  */
  i=0;
- while ( JSON[i].token != 0 )
+ while ( json_entry(i, &e)->token[0] != 0 )
  {
-   if ( (JSON[i].value != 0) || (JSON[i].d_value != 0)  )    // There is a value stored in memory
+   if ( (e.value != 0) || (e.d_value != 0)  )    // There is a value stored in memory
    {
-     switch ( JSON[i].convert )
+     switch ( e.convert )
      {
         case IS_VOID:
           break;
           
         case IS_TEXT:
         case IS_SECRET:
-          if ( JSON[i].non_vol != 0 )                           // Is persistent storage enabled?
+          if ( e.non_vol != 0 )                           // Is persistent storage enabled?
           {
             j=0;
             while (1)                                           // Loop and copy the NONVOL 
             {
-              EEPROM.get((JSON[i].non_vol+j), ch );
-              if ( j == (json_text_size(&JSON[i]) - 1) )       // No room for more, even if NONVOL
+              EEPROM.get((e.non_vol+j), ch );
+              if ( j == (json_text_size(&e) - 1) )       // No room for more, even if NONVOL
               {                                                 // holds a longer (older) value
                 ch = 0;
               }
-              *((unsigned char*)(JSON[i].value) + j) = ch;     // Over to the working storage
+              *((unsigned char*)(e.value) + j) = ch;     // Over to the working storage
               if ( ch == 0 )
               {
                 break;
@@ -376,26 +378,26 @@ void read_nonvol(void)
 
         case IS_INT16:
         case IS_FIXED:
-          if ( JSON[i].non_vol != 0 )                          // Is persistent storage enabled?
+          if ( e.non_vol != 0 )                          // Is persistent storage enabled?
           {
-            EEPROM.get(JSON[i].non_vol, x);                    // Read in the value
+            EEPROM.get(e.non_vol, x);                    // Read in the value
             if ( x == 0xABAB )                                 // Is it uninitialized?
             {
-              x = JSON[i].init_value;                          // Yes, overwrite with the default
-              EEPROM.put(JSON[i].non_vol, x);
+              x = e.init_value;                          // Yes, overwrite with the default
+              EEPROM.put(e.non_vol, x);
             }
-            *JSON[i].value = x;
+            *e.value = x;
           }
           else
           {
-            *JSON[i].value = JSON[i].init_value;              // Persistent storage is not enabled, force a known value
+            *e.value = e.init_value;              // Persistent storage is not enabled, force a known value
           }
           break;
 
         case IS_FLOAT:
         case IS_DOUBLE:
-          EEPROM.get(JSON[i].non_vol, dx);                    // Read in the value
-          *JSON[i].d_value = dx;
+          EEPROM.get(e.non_vol, dx);                    // Read in the value
+          *e.d_value = dx;
           break;
       }
    }
@@ -432,6 +434,7 @@ void update_nonvol
     unsigned int current_version          // Version present in persistent storage
   )
 {
+  json_message e;                        // JSON[] entry, copied out of flash
   unsigned int i;                         // Iteration counter
   unsigned int ps_value;                  // Value read from persistent storage           
   unsigned int x;                         // Value read from table
@@ -449,15 +452,15 @@ void update_nonvol
   {
     Serial.print(T("\n\rUpdating legacy persistent storage"));
     i=0;
-    while ( JSON[i].token != 0 )
+    while ( json_entry(i, &e)->token[0] != 0 )
     { 
-      switch ( JSON[i].convert )
+      switch ( e.convert )
       {        
       case IS_INT16:
-        EEPROM.get(JSON[i].non_vol, ps_value);              // Pull up the value from memory
+        EEPROM.get(e.non_vol, ps_value);              // Pull up the value from memory
         if ( PS_UNINIT(ps_value) )                          // Uninitilazed?
         {
-          EEPROM.put(JSON[i].non_vol, JSON[i].init_value);  // Initalize it from the table
+          EEPROM.put(e.non_vol, e.init_value);  // Initalize it from the table
         }
         break;
 
@@ -670,7 +673,7 @@ void dump_nonvol(void)
  */
   for (i=0; i != NONVOL_SIZE; i+= 16)
   {
-    sprintf(line, "\r\n%04X: ", i);
+    sprintf_P(line, PSTR("\r\n%04X: "), i);
     Serial.print(line);
     
     for ( j=0; j!= 16; j++)

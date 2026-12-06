@@ -9,8 +9,10 @@
 #define _JSON_H_
 #include "freETarget.h"
 
+#define JSON_TOKEN_SIZE 20     // Longest token, "TABATA_WARN_OFF": and the null
+
 typedef struct  {
-  char*             token;    // JSON token string, ex "RADIUS": 
+  char  token[JSON_TOKEN_SIZE]; // JSON token string, ex "RADIUS": 
   int*              value;    // Where value is stored 
   double*         d_value;    // Where value is stored 
   byte            convert;    // Conversion type
@@ -20,6 +22,7 @@ typedef struct  {
 } json_message;
 
 unsigned int json_text_size(const json_message* entry); // Room for a text setting, including the null
+const json_message* json_entry(unsigned int i, json_message* e); // Copy JSON[i] out of flash
 
 #define IS_VOID       0       // Value is a void
 #define IS_TEXT       1       // Value is a string

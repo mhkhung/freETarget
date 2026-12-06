@@ -7,7 +7,7 @@ literals; this does the same for the code it takes.  Usage:
     python3 extract.py <sketch folder> nonvol update_nonvol > nonvol_host.inc
     python3 extract.py <sketch folder> esp-01 wait_message esp01_join? ... > esp01_host.inc
 
-Names may be functions, typedef structs or tables; a trailing ? means the
+Names may be functions, typedef structs, tables or #defines; a trailing ? means the
 sketch may not have it.
 """
 import re
@@ -19,11 +19,12 @@ source = (Path(sys.argv[1]) / (part + ".ino")).read_text()
 source = re.sub(r"^#include[^\n]*", "", source, flags=re.MULTILINE)
 source = re.sub(r"(\d)d\b", r"\1", source)                    # 180.0d -> 180.0
 
-if part not in ("json", "compute_hit"):          # Just the functions, types and tables named
+if part not in ("json", "compute_hit"):          # Just the functions, types, tables and constants named
     for name in sys.argv[3:]:
         optional = name.endswith("?")            # Not in older sketches
         name = name.rstrip("?")
-        for pattern in (r"^(?:static )?[A-Za-z][\w \*]*\b%s\s*\([^;{]*?\)\s*\{.*?^\}",    # Function
+        for pattern in (r"^#define %s\b[^\n]*",                                            # Constant
+                        r"^(?:static )?[A-Za-z][\w \*]*\b%s\s*\([^;{]*?\)\s*\{.*?^\}",    # Function
                         r"^typedef struct\s*\{.*?^\}\s*%s;",                             # Type
                         r"^(?:static )?[\w ]+\b%s\[\]\s*=\s*\{.*?\};"):                   # Table
             found = re.search(pattern % name, source, re.MULTILINE | re.DOTALL)
@@ -52,7 +53,7 @@ if part == "compute_hit":
     print("\n\n".join(bodies))
     sys.exit(0)
 
-table_end = re.search(r"^const json_message JSON\[\] = \{.*?^\};\n", source, re.MULTILINE | re.DOTALL)
+table_end = re.search(r"^const json_message JSON\[\] (?:PROGMEM )?= \{.*?^\};\n", source, re.MULTILINE | re.DOTALL)
 if table_end is None:
     sys.exit("json.ino: command table not found")
 statics = re.findall(r"^static (?:uint16_t|int16_t|bool|char) [^(\n]*;[^\n]*$", source[table_end.end():], re.MULTILINE)
@@ -78,3 +79,4 @@ print("\n".join(statics))
 for name in ("to_int", "instr", "read_JSON"):
     print(function(name))
 print(function("json_text_size", required=False))   # Not in sketches before the text bound
+print(function("json_entry", required=False))       # Not in sketches before the table moved to flash

@@ -361,7 +361,7 @@ void self_test(uint16_t test)
   * TEST 20 WiFi Broadcast
   */
    case T_WIFI_BROADCAST:
-    sprintf(s, "Type ! to exit ");
+    sprintf_P(s, PSTR("Type ! to exit "));
     output_to_all(s); 
     ch = 0;
     while( ch != '!' )
@@ -369,19 +369,19 @@ void self_test(uint16_t test)
       i = millis() / 1000;
       if ( (i % 60) == 0 )
       {
-        sprintf(s, "\r\n%d:%d ", i/60, i % 60);
+        sprintf_P(s, PSTR("\r\n%d:%d "), i/60, i % 60);
         output_to_all(s);
       }
       else
       {
-      sprintf(s, " %d:%d ", i/60, i % 60);
+      sprintf_P(s, PSTR(" %d:%d "), i/60, i % 60);
       output_to_all(s);
       }
       esp01_receive();                // Accumulate input from the IP port.
       ch = get_all();
       delay(1000);
     }
-    sprintf(s, "\r\nDone");
+    sprintf_P(s, PSTR("\r\nDone"));
    break;
    
 /*
@@ -506,7 +506,7 @@ void self_test(uint16_t test)
  {
   int i;
   char str[64];
-  sprintf(str, "\r\nfreETarget %s\r\n", SOFTWARE_VERSION);
+  sprintf_P(str, PSTR("\r\nfreETarget %s\r\n"), SOFTWARE_VERSION);
   output_to_all(str);
 /*
  * All done, return
@@ -1272,7 +1272,7 @@ void log_sensor
   char         ch;                // Input character
   bool         is_new;            // TRUE if a change was found
 
-  sprintf(s, "\r\nLogging %s Use X to reset,  ! to exit\r\n", which_one[sensor_n]);
+  sprintf_P(s, PSTR("\r\nLogging %s Use X to reset,  ! to exit\r\n"), which_one[sensor_n]);
   output_to_all(s);
   output_to_all(0);
   max_all =  0;
@@ -1307,7 +1307,7 @@ void log_sensor
     sensor_status = is_running();
     if ( is_new  || (sensor_status != 0) )
     {
-      sprintf(s, "\r\n%s cycle:%d  max:%d is_running:", which_one[sensor_n], max_cycle, max_all);
+      sprintf_P(s, PSTR("\r\n%s cycle:%d  max:%d is_running:"), which_one[sensor_n], max_cycle, max_all);
       output_to_all(s);   
 
       s[1] = 0;
@@ -1326,7 +1326,7 @@ void log_sensor
       switch ( ch )
       {
         case '!':
-          sprintf(s, "\r\nDone");
+          sprintf_P(s, PSTR("\r\nDone"));
           output_to_all(s);
           return;
 
@@ -1374,7 +1374,7 @@ bool do_dlt
   }
 
   dtostrf(micros()/1000000.0, 7, 6, str );
-  sprintf(s, "\n\r%s: ", str);
+  sprintf_P(s, PSTR("\n\r%s: "), str);
   Serial.print(s);
 
   return true;

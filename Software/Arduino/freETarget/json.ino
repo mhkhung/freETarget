@@ -74,7 +74,7 @@ static void nop(void);
 static void set_trace(int v);       // Set the trace on and off
 
   
-const json_message JSON[] = {
+const json_message JSON[] PROGMEM = {      // In flash, read with json_entry()
 //    token                 value stored in RAM     double stored in RAM        convert    service fcn()     NONVOL location      Initial Value
   {"\"ANGLE\":",          &json_sensor_angle,                0,                IS_INT16,  0,                NONVOL_SENSOR_ANGLE,    45 },    // Locate the sensor angles
   {"\"BYE\":",            0,                                 0,                IS_VOID,   &bye,                             0,       0 },    // Shut down the target
@@ -147,8 +147,17 @@ const json_message JSON[] = {
   {"\"TC\":",             &json_C,                           0,                IS_INT16,  0,                0,                       0 },    //
   {"\"TD\":",             &json_D,                           0,                IS_INT16,  0,                0,                       0 },    //
 
-{ 0, 0, 0, 0, 0, 0}
+{ "", 0, 0, 0, 0, 0, 0}
 };
+
+/*
+ * Copy JSON[i] out of flash
+ */
+const json_message* json_entry(unsigned int i, json_message* e)
+{
+  memcpy_P(e, &JSON[i], sizeof(json_message));
+  return e;
+}
 
 int instr(char* s1, char* s2);
 unsigned int json_text_size(const json_message* entry);
@@ -209,6 +218,7 @@ bool read_JSON(void)
   double        y;
   bool          return_value;
   char          ch;
+  json_message  e;      // JSON[] entry, copied out of flash
 
   
   return_value = false;
@@ -295,15 +305,15 @@ bool read_JSON(void)
   {
     j = 0;                                                      // Index across the JSON token table
     
-    while ( JSON[j].token != 0 )                                // Cycle through the tokens
+    while ( json_entry(j, &e)->token[0] != 0 )                                // Cycle through the tokens
     {
-      if ( JSON[j].token != 0 )
+      if ( e.token[0] != 0 )
       {
-        k = instr(&input_JSON[i], JSON[j].token );              // Compare the input against the list of JSON tags
+        k = instr(&input_JSON[i], e.token );              // Compare the input against the list of JSON tags
         if ( k > 0 )                                            // Non zero, found something
         {
           not_found = false;                                    // Read and convert the JSON value
-          switch ( JSON[j].convert )
+          switch ( e.convert )
           {
             default:
             case IS_VOID:                                       // Void, default to zero
@@ -330,8 +340,8 @@ bool read_JSON(void)
  * NON-VOL have the same size).  A longer value used to run over the
  * settings that follow it.
  */
-              s = (char *)JSON[j].value;                        // Fake a pointer to text
-              size = json_text_size(&JSON[j]);
+              s = (char *)e.value;                        // Fake a pointer to text
+              size = json_text_size(&e);
               m = 0;
               while ( (input_JSON[i+k] != '"')                  // Copy up to the closing quote
                       && (input_JSON[i+k] != 0) )               // or the end of the input
@@ -342,15 +352,15 @@ bool read_JSON(void)
                   {
                     s[m] = input_JSON[i+k];                     // Save the value
                   }
-                  if ( JSON[j].non_vol != 0 )                   // Save to persistent storage if present
+                  if ( e.non_vol != 0 )                   // Save to persistent storage if present
                   {
-                    EEPROM.update(JSON[j].non_vol + m, input_JSON[i+k]);
+                    EEPROM.update(e.non_vol + m, input_JSON[i+k]);
                   }
                   m++;
                 }
                 else if ( m == (size - 1) )                     // Say so once
                 {
-                  Serial.print(T("\r\n")); Serial.print(JSON[j].token); Serial.print(T(" too long, kept ")); Serial.print(size - 1); Serial.print(T(" characters"));
+                  Serial.print(T("\r\n")); Serial.print(e.token); Serial.print(T(" too long, kept ")); Serial.print(size - 1); Serial.print(T(" characters"));
                   m++;
                 }
                 k++;
@@ -363,9 +373,9 @@ bool read_JSON(void)
               {
                 s[m] = 0;                                       // Null terminate
               }
-              if ( JSON[j].non_vol != 0 )
+              if ( e.non_vol != 0 )
               {
-                EEPROM.update(JSON[j].non_vol + m, 0);          // Null terminate
+                EEPROM.update(e.non_vol + m, 0);          // Null terminate
               }
               break;
               
@@ -379,40 +389,40 @@ bool read_JSON(void)
               {
                 x = atoi(&input_JSON[i+k]);                     // Integer
               }
-              if ( JSON[j].value != 0 )
+              if ( e.value != 0 )
               {
-                *JSON[j].value = x;                             // Save the value
+                *e.value = x;                             // Save the value
               }
-              if ( JSON[j].non_vol != 0 )
+              if ( e.non_vol != 0 )
               {
-                EEPROM.put(JSON[j].non_vol, x);                 // Store into NON-VOL
+                EEPROM.put(e.non_vol, x);                 // Store into NON-VOL
               }
               break;
   
             case IS_FLOAT:                                      // Convert a floating point number
             case IS_DOUBLE:
               y = atof(&input_JSON[i+k]);
-              if ( JSON[j].d_value != 0 )
+              if ( e.d_value != 0 )
               {
-                *JSON[j].d_value = y;                           // Save the value
+                *e.d_value = y;                           // Save the value
               }
-              if ( JSON[j].non_vol != 0 )
+              if ( e.non_vol != 0 )
               {
-                EEPROM.put(JSON[j].non_vol, y);                 // Store into NON-VOL
+                EEPROM.put(e.non_vol, y);                 // Store into NON-VOL
               }
               break;
             }
             
-            if ( JSON[j].f != 0 )                               // Call the handler if it is available
+            if ( e.f != 0 )                               // Call the handler if it is available
             {
-              JSON[j].f(x);
+              e.f(x);
             }
 
             
           }
         }
         
-     if ( JSON[j].token != 0 )
+     if ( e.token[0] != 0 )
      {
        j++;
      }
@@ -427,9 +437,9 @@ bool read_JSON(void)
   {
     Serial.print(T("\r\n\r\nCannot decode: {")); Serial.print(input_JSON); Serial.print(T("}. Use")); 
     j = 0;    
-    while ( JSON[j].token != 0 ) 
+    while ( json_entry(j, &e)->token[0] != 0 ) 
     {
-      Serial.print(T("\r\n")); Serial.print(JSON[j].token);
+      Serial.print(T("\r\n")); Serial.print(e.token);
       j++;
       if ( (j%4) == 0 ) 
       {
@@ -492,16 +502,17 @@ int instr(char* s1, char* s2)
 
 void show_echo(void)
 {
+  json_message e;                        // JSON[] entry, copied out of flash
   unsigned int i, j;
   char   s[512], str_c[32];   // String holding buffers
 
   if ( (json_token == TOKEN_WIFI) || (my_ring == TOKEN_UNDEF) )
   {
-    sprintf(s, "\r\n{\r\n\"NAME\":\"%s\", \r\n", namesensor[json_name_id]);
+    sprintf_P(s, PSTR("\r\n{\r\n\"NAME\":\"%s\", \r\n"), namesensor[json_name_id]);
   }
   else
   {
-    sprintf(s, "\r\n{\r\n\"NAME\":\"%s\", \r\n", namesensor[json_name_id+my_ring]);
+    sprintf_P(s, PSTR("\r\n{\r\n\"NAME\":\"%s\", \r\n"), namesensor[json_name_id+my_ring]);
   }
   output_to_all(s);
 
@@ -509,11 +520,11 @@ void show_echo(void)
  * Loop through all of the JSON tokens
  */
   i=0;
-  while ( JSON[i].token != 0 )                 // Still more to go?  
+  while ( json_entry(i, &e)->token[0] != 0 )                 // Still more to go?  
   {
-    if ( (JSON[i].value != NULL) || (JSON[i].d_value != NULL) )              // It has a value ?
+    if ( (e.value != NULL) || (e.d_value != NULL) )              // It has a value ?
     {
-      switch ( JSON[i].convert )              // Display based on it's type
+      switch ( e.convert )              // Display based on it's type
       {
         default:
         case IS_VOID:
@@ -522,31 +533,31 @@ void show_echo(void)
         case IS_TEXT:
         case IS_SECRET:
             j = 0;
-            while ( *((char*)(JSON[i].value)+j) != 0)
+            while ( *((char*)(e.value)+j) != 0)
             {
-              if ( JSON[i].convert == IS_SECRET )
+              if ( e.convert == IS_SECRET )
               {
                 str_c[j] = '*';
               }
               else
               {
-                str_c[j] = *((char*)(JSON[i].value)+j);
+                str_c[j] = *((char*)(e.value)+j);
               }
               j++;
             }
             str_c[j] = 0;
-            sprintf(s, "%s \"%s\", \r\n", JSON[i].token, str_c);
+            sprintf_P(s, PSTR("%s \"%s\", \r\n"), e.token, str_c);
             break;
             
         case IS_INT16:
         case IS_FIXED:
-          sprintf(s, "%s %d, \r\n", JSON[i].token, *JSON[i].value);
+          sprintf_P(s, PSTR("%s %d, \r\n"), e.token, *e.value);
           break;
 
         case IS_FLOAT:
         case IS_DOUBLE:
-          dtostrf(*JSON[i].d_value, 8, 6, str_c );
-          sprintf(s, "%s %s, \r\n", JSON[i].token, str_c);
+          dtostrf(*e.d_value, 8, 6, str_c );
+          sprintf_P(s, PSTR("%s %s, \r\n"), e.token, str_c);
           break;
       }
       output_to_all(s);
@@ -561,84 +572,84 @@ void show_echo(void)
 /*
  * Finish up with the special cases
  */
-  sprintf(s, "\n\r");                                                                    // Blank Line
+  sprintf_P(s, PSTR("\n\r"));                                                                    // Blank Line
   output_to_all(s);
   
   multifunction_display();
   
-  sprintf(s, "\"TRACE\": %d, \n\r", is_trace);                                             // TRUE to if trace is enabled
+  sprintf_P(s, PSTR("\"TRACE\": %d, \n\r"), is_trace);                                             // TRUE to if trace is enabled
   output_to_all(s);
 
-  sprintf(s, "\"RUNNING_MINUTES\": %ld, \n\r", millis()/1000/60);                       // On Time
+  sprintf_P(s, PSTR("\"RUNNING_MINUTES\": %ld, \n\r"), millis()/1000/60);                       // On Time
   output_to_all(s);
   
   dtostrf(temperature_C(), 4, 2, str_c );
-  sprintf(s, "\"TEMPERATURE\": %s, \n\r", str_c);                                         // Temperature in degrees C
+  sprintf_P(s, PSTR("\"TEMPERATURE\": %s, \n\r"), str_c);                                         // Temperature in degrees C
   output_to_all(s);
   
   dtostrf(speed_of_sound(temperature_C(), json_rh), 4, 2, str_c );
-  sprintf(s, "\"SPEED_SOUND\": %s, \n\r", str_c);                                         // Speed of Sound
+  sprintf_P(s, PSTR("\"SPEED_SOUND\": %s, \n\r"), str_c);                                         // Speed of Sound
   output_to_all(s);
 
   dtostrf(TO_VOLTS(analogRead(V_REFERENCE)), 4, 2, str_c );
-  sprintf(s, "\"V_REF\": %s, \n\r", str_c);                                               // Trip point reference
+  sprintf_P(s, PSTR("\"V_REF\": %s, \n\r"), str_c);                                               // Trip point reference
   output_to_all(s);
   
   dtostrf(5.0d * (float)analogRead(V_12_LED) * K_12 / 1023.0d , 4, 2, str_c );            // Analog Reference * input * resistor divider / max MSB
-  sprintf(s, "\"V_12_LED\": %s, \n\r", str_c);                                            // 12 Volt LED supply
+  sprintf_P(s, PSTR("\"V_12_LED\": %s, \n\r"), str_c);                                            // 12 Volt LED supply
   output_to_all(s);
   
-  sprintf(s, "\"VSET_PWM\": %d, \n\r", json_vset_PWM);                                    // Setpoint adjust PWM
+  sprintf_P(s, PSTR("\"VSET_PWM\": %d, \n\r"), json_vset_PWM);                                    // Setpoint adjust PWM
   output_to_all(s);
   
-  sprintf(s, "\"TIMER_COUNT\": %d, \n\r", (int)(SHOT_TIME * OSCILLATOR_MHZ));             // Maximum number of clock cycles to record shot (target dependent)
+  sprintf_P(s, PSTR("\"TIMER_COUNT\": %d, \n\r"), (int)(SHOT_TIME * OSCILLATOR_MHZ));             // Maximum number of clock cycles to record shot (target dependent)
   output_to_all(s);
 
 
   if ( json_token == TOKEN_WIFI )
   {
-    sprintf(s, "\"WiFi_PRESENT\": %d, \n\r", esp01_is_present());                         // TRUE if WiFi is available
+    sprintf_P(s, PSTR("\"WiFi_PRESENT\": %d, \n\r"), esp01_is_present());                         // TRUE if WiFi is available
     output_to_all(s);
   
     if ( esp01_is_present() )
     {
       esp01_myIP(str_c);
-      sprintf(s, "\"WiFi_IP_ADDRESS\": \"%s:1090\", \n\r", str_c);                        // Print out the IP address
+      sprintf_P(s, PSTR("\"WiFi_IP_ADDRESS\": \"%s:1090\", \n\r"), str_c);                        // Print out the IP address
       output_to_all(s);
 
       if ( esp01_hostname(str_c) )
       {
-        sprintf(s, "\"WiFi_HOSTNAME\": \"%s\", \n\r", str_c);                             // Name to use instead of the IP address
+        sprintf_P(s, PSTR("\"WiFi_HOSTNAME\": \"%s\", \n\r"), str_c);                             // Name to use instead of the IP address
         output_to_all(s);
       }
   
       for ( i=0; i != esp01_N_CONNECT; i++)
       {
-        sprintf(s, "\"WiFi_CONNECT %d\": %d, \n\r", i+1, esp01_connect[i]);               // TRUE if Client[i] connected
+        sprintf_P(s, PSTR("\"WiFi_CONNECT %d\": %d, \n\r"), i+1, esp01_connect[i]);               // TRUE if Client[i] connected
         output_to_all(s);
       }
     }
   }
   else
   {
-    sprintf(s, "\"TOKEN_RING\":  %d, \n\r", my_ring);                                     // My token ring address
+    sprintf_P(s, PSTR("\"TOKEN_RING\":  %d, \n\r"), my_ring);                                     // My token ring address
     output_to_all(s);
-    sprintf(s, "\"TOKEN_OWNER\": %d, \n\r", whos_ring);                                  // Who owns the token ring
+    sprintf_P(s, PSTR("\"TOKEN_OWNER\": %d, \n\r"), whos_ring);                                  // Who owns the token ring
     output_to_all(s);
   }
   
-  sprintf(s, "\"VERSION\": %s, \n\r", SOFTWARE_VERSION);                                  // Current software version
+  sprintf_P(s, PSTR("\"VERSION\": %s, \n\r"), SOFTWARE_VERSION);                                  // Current software version
   output_to_all(s);  
 
   EEPROM.get(NONVOL_PS_VERSION, j);
-  sprintf(s, "\"PS_VERSION\": %d, \n\r", j);                                             // Current persistent storage version
+  sprintf_P(s, PSTR("\"PS_VERSION\": %d, \n\r"), j);                                             // Current persistent storage version
   output_to_all(s); 
   
   dtostrf(revision()/100.0, 4, 2, str_c );              
-  sprintf(s, "\"BD_REV\": %s \n\r", str_c);                                               // Current board versoin
+  sprintf_P(s, PSTR("\"BD_REV\": %s \n\r"), str_c);                                               // Current board versoin
   output_to_all(s);
   
-  sprintf(s, "}\r\n"); 
+  sprintf_P(s, PSTR("}\r\n")); 
   output_to_all(s);
   
 /*
@@ -725,16 +736,16 @@ static void show_test(int test_number)
 
     trace |= DLT_CRITICAL;        // Critical is alwayshot_mm enabled
     
-    if ( trace & DLT_CRITICAL)    {sprintf(s, "\r\rDLT CRITICAL");   output_to_all(s);}
-    if ( trace & DLT_APPLICATION) {sprintf(s, "\r\nDLT APPLICATON"); output_to_all(s);}
-    if ( trace & DLT_DIAG)        {sprintf(s, "\r\nDLT DIAG");       output_to_all(s);}
-    if ( trace & DLT_INFO)        {sprintf(s, "\r\nDLT INFO");       output_to_all(s);}
+    if ( trace & DLT_CRITICAL)    {sprintf_P(s, PSTR("\r\rDLT CRITICAL"));   output_to_all(s);}
+    if ( trace & DLT_APPLICATION) {sprintf_P(s, PSTR("\r\nDLT APPLICATON")); output_to_all(s);}
+    if ( trace & DLT_DIAG)        {sprintf_P(s, PSTR("\r\nDLT DIAG"));       output_to_all(s);}
+    if ( trace & DLT_INFO)        {sprintf_P(s, PSTR("\r\nDLT INFO"));       output_to_all(s);}
     
-    sprintf(s, "\r\n\nSettings"); output_to_all(s);
-    sprintf(s, "\r\n0x01 DLT APPLICATON"); output_to_all(s);
-    sprintf(s, "\r\n0x02 DLT DIAG");       output_to_all(s);
-    sprintf(s, "\r\n0x04 DLT INFO");       output_to_all(s);
-    sprintf(s, "\r\n0x89 DLT CRITICAL");   output_to_all(s);
+    sprintf_P(s, PSTR("\r\n\nSettings")); output_to_all(s);
+    sprintf_P(s, PSTR("\r\n0x01 DLT APPLICATON")); output_to_all(s);
+    sprintf_P(s, PSTR("\r\n0x02 DLT DIAG"));       output_to_all(s);
+    sprintf_P(s, PSTR("\r\n0x04 DLT INFO"));       output_to_all(s);
+    sprintf_P(s, PSTR("\r\n0x89 DLT CRITICAL"));   output_to_all(s);
 
 /*
  * The DIP switch has been remotely set
