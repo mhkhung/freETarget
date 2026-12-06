@@ -605,6 +605,12 @@ void show_echo(void)
       esp01_myIP(str_c);
       sprintf(s, "\"WiFi_IP_ADDRESS\": \"%s:1090\", \n\r", str_c);                        // Print out the IP address
       output_to_all(s);
+
+      if ( esp01_hostname(str_c) )
+      {
+        sprintf(s, "\"WiFi_HOSTNAME\": \"%s\", \n\r", str_c);                             // Name to use instead of the IP address
+        output_to_all(s);
+      }
   
       for ( i=0; i != esp01_N_CONNECT; i++)
       {

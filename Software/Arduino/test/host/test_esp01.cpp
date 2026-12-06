@@ -2,9 +2,10 @@
  * Runs the Arduino esp01_init() against a simulated esp01 on a simulated
  * clock.
  *
- * With WIFI_SSID set, the target should join that network, and if it
- * can't, start its own network FET-<name> at 192.168.10.9 so it can
- * still be reached.  Either way the server on port 1090 has to start.
+ * With WIFI_SSID set, the target should join that network and answer to
+ * FET-<name>.local, and if it can't, start its own network FET-<name> at
+ * 192.168.10.9 so it can still be reached.  Either way the server on port
+ * 1090 has to start.
  *
  * The simulated esp01 answers AT commands the way the real one does:
  * a command is only run when \r\n arrives, it answers "busy p..." while
@@ -61,6 +62,7 @@ struct Network
   std::string pwd;
   bool        answers = true;                   // false: the join never comes back
   bool        noisy   = false;                  // Reports WIFI ... lines during setup
+  bool        mdns    = true;                   // false: AT firmware without AT+MDNS
 };
 
 struct FakeEsp
@@ -76,7 +78,7 @@ struct FakeEsp
   bool                     joined;
   bool                     server;
   int                      busy_count;
-  std::string              joined_ssid, joined_pwd, ap_ssid;
+  std::string              joined_ssid, joined_pwd, ap_ssid, mdns_host;
 
   void reset(const Network& n)
   {
@@ -245,6 +247,15 @@ struct FakeEsp
       }
       return;
     }
+    if ( cmd.compare(0, 8, "AT+MDNS=") == 0 )
+    {
+      std::string host = cmd.substr(11, cmd.find('"', 11) - 11);
+      bool ok = network.mdns && mode == 1 && joined                     // Station only
+             && cmd == "AT+MDNS=1,\"" + host + "\",\"_freetarget\",1090";
+      if ( ok ) mdns_host = host;
+      send(1, ok ? "\r\nOK\r\n" : "\r\nERROR\r\n");
+      return;
+    }
     if ( cmd == "AT+CIPSTA_CUR?" )
     {
       send(1, std::string("+CIPSTA_CUR:ip:\"") + (joined ? "192.168.1.57" : "0.0.0.0")
@@ -303,6 +314,7 @@ static bool esp01_present;
 static bool esp01_known;
 static bool esp01_first;
 static bool esp01_station;
+static bool esp01_mDNS;
 static bool esp01_connect[esp01_N_CONNECT];
 #define myIP_IDLE   0
 #define myIP_QUOTE1 1
@@ -323,6 +335,7 @@ static void esp01_flush(void) { while ( aux_spool_available() != 0 ) aux_spool_r
 static bool esp01_join(void);
 static void esp01_start_AP(void);
 static void esp01_print_escaped(char* s);
+static void esp01_start_mDNS(void);
 
 #include "esp01_host.inc"
 
@@ -333,6 +346,7 @@ struct Result
 {
   unsigned long seconds;                        // How long esp01_init() took
   std::string   ip;
+  std::string   hostname;                       // What ECHO shows as WiFi_HOSTNAME
 };
 
 static Result start(const char* ssid, const char* pwd, const Network& network)
@@ -353,6 +367,7 @@ static Result start(const char* ssid, const char* pwd, const Network& network)
   r.seconds = (now_ms - began + 500) / 1000;
   esp01_myIP(ip);
   r.ip = ip;
+  if ( esp01_hostname(ip) ) r.hostname = ip;
   return r;
 }
 
@@ -380,6 +395,7 @@ int main(void)
   r = start("", "", range);
   CHECK(esp.mode == 2 && esp.ap_ssid == "FET-WODEN", "No SSID: mode %d, AP \"%s\"", esp.mode, esp.ap_ssid.c_str());
   CHECK(r.ip == "192.168.10.9", "No SSID: IP \"%s\"", r.ip.c_str());
+  CHECK(r.hostname.empty() && esp.mdns_host.empty(), "No SSID: mDNS \"%s\"", r.hostname.c_str());
   expect_server("No SSID");
   base = r.seconds;
 
@@ -392,6 +408,9 @@ int main(void)
   CHECK(r.ip == "192.168.1.57", "Joining: IP \"%s\"", r.ip.c_str());
   CHECK(r.seconds <= base + 5, "Joining: took %lu s more than without", r.seconds - base);
   CHECK(serial_out.find("secret99") == std::string::npos, "Joining: password written to the log");
+  CHECK(esp.mdns_host == "FET-WODEN" && r.hostname == "FET-WODEN.local", "Joining: mDNS \"%s\", hostname \"%s\"",
+        esp.mdns_host.c_str(), r.hostname.c_str());
+  CHECK(serial_out.find("reachable as FET-WODEN.local") != std::string::npos, "Joining: name not logged\n%s", serial_out.c_str());
   expect_server("Joining");
 
   /*
@@ -416,11 +435,23 @@ int main(void)
   expect_server("Escaping");
 
   /*
+   * AT firmware without AT+MDNS: joined and serving, reachable by IP only
+   */
+  Network old_at = range;
+  old_at.mdns = false;
+  r = start("RangeNet", "secret99", old_at);
+  CHECK(esp.joined && r.ip == "192.168.1.57", "No AT+MDNS: not joined, IP \"%s\"", r.ip.c_str());
+  CHECK(r.hostname.empty(), "No AT+MDNS: hostname \"%s\"", r.hostname.c_str());
+  CHECK(serial_out.find("Failed AT+MDNS") != std::string::npos, "No AT+MDNS: not logged\n%s", serial_out.c_str());
+  expect_server("No AT+MDNS");
+
+  /*
    * Wrong password: the esp01 says FAIL after 15 s, fall back to FET-WODEN
    */
   r = start("RangeNet", "wrong", range);
   CHECK(!esp.joined && esp.mode == 2 && esp.ap_ssid == "FET-WODEN", "Wrong password: mode %d, AP \"%s\"", esp.mode, esp.ap_ssid.c_str());
   CHECK(r.ip == "192.168.10.9", "Wrong password: IP \"%s\"", r.ip.c_str());
+  CHECK(r.hostname.empty() && esp.mdns_host.empty(), "Wrong password: mDNS \"%s\"", r.hostname.c_str());
   CHECK(r.seconds >= base + 15 && r.seconds <= base + 17, "Wrong password: took %lu s more than without, not about 15", r.seconds - base);
   CHECK(serial_out.find("Could not join RangeNet") != std::string::npos, "Wrong password: not logged\n%s", serial_out.c_str());
   expect_server("Wrong password");
@@ -444,7 +475,7 @@ int main(void)
 
   if ( failures == 0 )
   {
-    printf("PASS: WiFi joins WIFI_SSID, escapes , \" and \\, and falls back to FET-<name> when it can't join\n");
+    printf("PASS: WiFi joins WIFI_SSID as FET-<name>.local, escapes , \" and \\, and falls back to FET-<name> when it can't join\n");
   }
   return failures != 0;
 }

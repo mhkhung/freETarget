@@ -47,6 +47,7 @@ static void esp01_flush(void);          // Flush any pending messages
 static bool esp01_join(void);           // Join json_wifi_ssid
 static void esp01_start_AP(void);       // Be the access point FET-<name>
 static void esp01_print_escaped(char* s); // Send an SSID or password inside an AT command
+static void esp01_start_mDNS(void);     // Answer to FET-<name>.local
 
 /*
  * Local Variables
@@ -56,6 +57,7 @@ static bool esp01_present = false;      // TRUE if the esp 01 is installed
 static bool esp01_known = false;        // The state of the ESP is not known
 static bool esp01_first = true;         // Start the first time through
 static bool esp01_station = false;      // TRUE if joined json_wifi_ssid, FALSE if FET-<name>
+static bool esp01_mDNS = false;         // TRUE if answering to FET-<name>.local
 
 static char esp01_in_queue[32];         // Place to store incoming characters
 static int  esp01_in_ptr;               // Queue in pointer
@@ -205,7 +207,18 @@ void esp01_init(void)
   {
     Serial.print(T("esp01: Failed AT+CIPSTO=7000"));
   }
-  
+
+/*
+ * On a joined network the address comes from the router, so also
+ * answer to FET-<name>.local.  The esp01 does mDNS as a station only;
+ * as FET-<name> the address is always 192.168.10.9.
+ */
+  esp01_mDNS = false;
+  if ( esp01_station )
+  {
+    esp01_start_mDNS();
+  }
+
 /*
  * All done, return
  */
@@ -310,6 +323,61 @@ static void esp01_start_AP(void)
   }
 
   return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_start_mDNS
+ *
+ * brief:    Answer to FET-<name>.local on the joined network
+ *
+ * return:   None, esp01_mDNS set TRUE if the esp01 took it
+ *
+ *----------------------------------------------------------------
+ *
+ * Older esp01 AT firmware has no AT+MDNS and says ERROR.  The
+ * target is then only reachable by its IP address.
+ *
+ *--------------------------------------------------------------*/
+static void esp01_start_mDNS(void)
+{
+  AUX_SERIAL.print(T("AT+MDNS=1,\"FET-")); AUX_SERIAL.print(namesensor[json_name_id]); AUX_SERIAL.print(T("\",\"_freetarget\",1090\r\n"));
+  esp01_mDNS = esp01_waitOK(0,esp01_MAX_WAITOK);
+
+  if ( DLT(DLT_CRITICAL) )
+  {
+    if ( esp01_mDNS )
+    {
+      Serial.print(T("esp01: Also reachable as FET-")); Serial.print(namesensor[json_name_id]); Serial.print(T(".local"));
+    }
+    else
+    {
+      Serial.print(T("esp01: Failed AT+MDNS, use the IP address"));
+    }
+  }
+
+  return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_hostname
+ *
+ * brief:    The name the target answers to on the joined network
+ *
+ * return:   TRUE and FET-<name>.local in s if mDNS is running
+ *
+ *--------------------------------------------------------------*/
+bool esp01_hostname(char* s)
+{
+  *s = 0;
+  if ( esp01_mDNS == false )
+  {
+    return false;
+  }
+
+  sprintf(s, "FET-%s.local", namesensor[json_name_id]);
+  return true;
 }
 
 /*----------------------------------------------------------------

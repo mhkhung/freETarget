@@ -27,6 +27,7 @@ void         esp01_close(unsigned int channel);   // Close this connection
 void         esp01_status(void);                  // Get the status of the esp01
 void         esp01_broadcast(void);               // Just blab out a count
 void         esp01_myIP(char* s);                 // Obtain the working IP address
+bool         esp01_hostname(char* s);             // FET-<name>.local if mDNS is running
 
 /*
  * Definitions
