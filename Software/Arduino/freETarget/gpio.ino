@@ -69,7 +69,8 @@ static void send_fake_score(void);        // Send a fake score to the PC
 static unsigned int dip_mask;             // Used if the MFS2 uses the DIP_0 or DIP_3
 static char aux_spool[128];               // Spooling buffer from the AUX port
 static char json_spool[64];               // Spool for JSON
-static unsigned int  aux_spool_in, aux_spool_out; // Pointer to the spool
+static volatile unsigned int aux_spool_in, aux_spool_out; // Pointer to the spool.  aux_spool_in moves in the timer interrupt,
+                                          // so a wait loop has to read it again each time
 static unsigned int  json_spool_in, json_spool_out; // Pointer to the spool
 
 /*-----------------------------------------------------

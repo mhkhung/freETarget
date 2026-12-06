@@ -700,7 +700,8 @@ void send_score
   double coeff;                   // From Alex Bird
   int    z;
   double score;
-  char   str[256], str_c[10];  // String holding buffers
+  char   str[256], str_c[16];  // String holding buffers.  str_c fits any float to 2 places: TEST 29's
+                               // "time" passes 1000000.00 after 1000 s and overran str_c[10]
   
   if ( DLT(DLT_DIAG) )
   {
@@ -866,7 +867,7 @@ void send_miss
   )
 {
   char str[256];                        // String holding buffer
-  char str_c[10];                       // Number as text
+  char str_c[16];                       // Number as text (see send_score())
   
   if ( json_send_miss == 0 )              // If send_miss not enabled
   {

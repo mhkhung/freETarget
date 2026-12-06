@@ -259,13 +259,21 @@ unsigned int timer_new
 {
   unsigned int i;
 
+  for (i=0;  i != N_TIMERS; i++ )   // Already running?  Just restart it.
+  {                                 // Taking an empty slot ahead of it (one left by
+    if ( timersensor[i] == new_timer )   // timer_delete()) counted it down twice as fast
+    {
+      *new_timer = start_time;
+      return 1;
+    }
+  }
+
   for (i=0;  i != N_TIMERS; i++ )   // Look through the space
   {
-    if ( (timersensor[i] == 0)           // Got an empty timer slot
-      || (timersensor[i] == new_timer) ) // or it already exists
+    if ( timersensor[i] == 0 )           // Got an empty timer slot
     {
+      *new_timer = start_time;
       timersensor[i] = new_timer;        // Add it in
-      *timersensor[i] = start_time;
       return 1;
     }
   }
