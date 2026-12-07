@@ -38,6 +38,7 @@ bool output_reached_wifi(void);                           // After output_end():
 void output_wifi_only(int connection);                    // Only to this PC, or:
 #define OUTPUT_EVERY_PC    -1                             //   every PC over WiFi
 #define OUTPUT_EVERYWHERE  -2                             //   USB, display and every PC
+#define OUTPUT_LOCAL_ONLY  -3                             //   USB and display, with WiFi deferred
 void char_to_all(char ch);                                // Output a single character
 void digital_test(void);                                  // Execute the digital test
 void paper_on_off(bool on);                               // Turn the motor on or off

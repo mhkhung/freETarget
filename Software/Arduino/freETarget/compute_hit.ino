@@ -1009,6 +1009,10 @@ void send_shot
 
   shot->sent = how;
   shot->owed = false;
+  if ( esp01_resend_pending() )
+  {
+    output_wifi_only(OUTPUT_LOCAL_ONLY);  // Keep live shots behind the older ones during the handshake
+  }
   output_begin();                         // So output_reached_wifi() covers just this shot
   if ( how == SENT_SCORE )
   {
@@ -1019,6 +1023,7 @@ void send_shot
     send_miss(shot);                      // Sends nothing if SEND_MISS is off
   }
   output_end();
+  output_wifi_only(OUTPUT_EVERYWHERE);
   shot->owed = esp01_is_present() && (output_reached_wifi() == false);
   return;
 }

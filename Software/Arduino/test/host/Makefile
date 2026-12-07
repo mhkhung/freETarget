@@ -39,12 +39,17 @@ test_nonvol: test_nonvol.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.in
 	$(CXX) $(CXXFLAGS) -o $@ test_nonvol.cpp
 
 test_esp01: test_esp01.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.ino $(SKETCH)/*.h)
-	python3 extract.py $(SKETCH) esp-01 esp01_init esp01_reset esp01_is_present wait_message_t wait_message esp01_waitOK \
+	python3 extract.py $(SKETCH) esp-01 NTP_DEFER_SIZE esp01_deferred esp01_deferred_in esp01_ntp_active esp01_ntp_overflow \
+	        esp01_ntp_prefix esp01_ntp_prefix_len esp01_ntp_payload esp01_ntp_forward esp01_receiving \
+	        esp01_session_ms esp01_deferred_frame esp01_ntp_dropping esp01_in_queue esp01_in_ptr esp01_out_ptr esp01_ntp_frame esp01_ntp_defer esp01_ntp_read esp01_ntp_finish esp01_flush \
+	        esp01_init esp01_reset esp01_is_present wait_message_t wait_message esp01_waitOK \
 	        esp01_join? esp01_start_AP? esp01_print_escaped? esp01_start_mDNS? esp01_hostname? esp01_myIP \
 	        MAX_RETRY SEND_OFF SEND_BUSY SEND_WAIT SEND_ERROR esp01_close esp01_send \
 	        NTP_SIZE? NTP_TX_TIME? NTP_TO_UNIX? NTP_TRIES? NTP_WAIT? esp01_ntp? esp01_wait_for? \
 	        NTP_RECHECK? NTP_RETRY? NTP_MAX_FAILURES? esp01_time_check? esp01_set_time? \
-	        RESEND_WAIT? esp01_resend? esp01_resend_check? esp01_new_session? esp01_connected > esp01_host.inc
+	        RESEND_WAIT? esp01_resend? esp01_resend_check? esp01_new_session? esp01_resend_pending esp01_connected \
+	        WAIT_IDLE WAIT_MESSAGE WAIT_CONNECT WAIT_CONNECTION WAIT_SIZE WAIT_DATA IS_UNKNOWN IS_CONNECT IS_CLOSED IS_IPD \
+	        s_ipd s_connect s_closed esp01_receive esp01_read esp01_available > esp01_host.inc
 	$(CLOCK_EXTRACT) > esp01_clock_host.inc
 	python3 extract.py $(SKETCH) gpio WIFI_BATCH_SIZE? wifi_batch? wifi_batch_len? wifi_batch_depth? \
 	        wifi_reached? wifi_only? wifi_send_all? wifi_flush? output_begin? output_reached_wifi? output_wifi_only? \

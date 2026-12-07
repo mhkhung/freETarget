@@ -1289,6 +1289,12 @@ static void wifi_send_all(char* str)
   unsigned int i;
   bool reached = false;
 
+  if ( wifi_only == OUTPUT_LOCAL_ONLY )
+  {
+    wifi_reached = false;
+    return;
+  }
+
   for (i=0; i != esp01_N_CONNECT; i++ )
   {
     if ( ((wifi_only < 0) || (wifi_only == (int)i))  // Every PC, or this one
@@ -1362,7 +1368,7 @@ void output_end(void)
   unsigned int i, j;              // Iteration Counter
   unsigned int len;               // Length of str
   
-  if ( wifi_only == OUTPUT_EVERYWHERE ) // Not just for the PCs
+  if ( (wifi_only == OUTPUT_EVERYWHERE) || (wifi_only == OUTPUT_LOCAL_ONLY) )
   {
     Serial.print(str);            // Main USB port
     DISPLAY_SERIAL.print(str);    // Display Serial Port

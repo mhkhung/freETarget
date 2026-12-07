@@ -32,6 +32,7 @@ void         esp01_time_check(void);              // Check the time of day every
 void         esp01_resend(int connection);         // Send the shots no PC got (OUTPUT_EVERY_PC: to every PC)
 void         esp01_resend_check(void);            // A while after a PC connects, send it what it missed
 void         esp01_new_session(void);             // The PC asked for the VERSION: forget what it missed
+bool         esp01_resend_pending(void);          // Hold live WiFi scores until the reconnect is resolved
 
 /*
  * Definitions

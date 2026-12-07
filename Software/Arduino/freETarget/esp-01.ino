@@ -52,6 +52,10 @@ static void esp01_start_mDNS(void);     // Answer to FET-<name>.local
 static bool esp01_wait_for(const char* pattern, unsigned int max_wait); // Wait for a fixed reply (pattern in flash)
 static unsigned long esp01_ntp(unsigned int* ms); // Ask pool.ntp.org for the time of day
 static void esp01_set_time(unsigned int dlt);  // Set the time of day from pool.ntp.org
+static int esp01_ntp_read(void);         // Read an NTP/AT byte, preserving unrelated client traffic
+static void esp01_ntp_defer(char ch);
+static void esp01_ntp_frame(void);
+static void esp01_ntp_finish(void);
 
 /*
  * Local Variables
@@ -66,6 +70,22 @@ static volatile unsigned long esp01_ntp_tick; // Time to the next time of day ch
 static unsigned int esp01_ntp_failures; // Time of day checks failed in a row
 static volatile unsigned long esp01_resend_tick; // Wait after a PC connects
 static int  esp01_resend_link = -1;     // The PC that connected, waiting for the shots it missed
+static unsigned long esp01_session_ms;  // millis() when the PC connected: later shots are its session's
+
+// During an NTP exchange, keep client frames for esp01_receive().  Do not
+// run its connection callbacks here: they send AT commands of their own.
+#define NTP_DEFER_SIZE 256
+static char esp01_deferred[NTP_DEFER_SIZE];
+static unsigned int esp01_deferred_in, esp01_deferred_out;
+static bool esp01_ntp_active;
+static bool esp01_ntp_overflow;         // A client frame did not fit and was dropped
+static unsigned int esp01_deferred_frame; // Where the frame being deferred starts
+static bool esp01_ntp_dropping;         // Dropping the rest of that frame
+static char esp01_ntp_prefix[24];
+static unsigned int esp01_ntp_prefix_len, esp01_ntp_prefix_out;
+static unsigned int esp01_ntp_payload;
+static bool esp01_ntp_forward, esp01_ntp_client;
+static bool esp01_receiving;             // A client frame is split across serial reads
 
 static char esp01_in_queue[32];         // Place to store incoming characters
 static int  esp01_in_ptr;               // Queue in pointer
@@ -130,6 +150,8 @@ void esp01_init(void)
   }
   
   esp01_first = true;                         // First time through
+  esp01_deferred_in = esp01_deferred_out = 0;
+  esp01_resend_link = -1;
   esp01_known = true;                         // Assume that one exists
   esp01_reset();
   esp01_flush();
@@ -365,9 +387,9 @@ static void esp01_start_AP(void)
  * this only while waiting for a shot with none waiting to be scored.
  *
  * The PCs stay connected: the time server has its own link (4).
- * While the target waits for the answer (about 0.2 s) it reads only
- * what the esp01 says about that link, so anything waiting is dealt
- * with first.  After NTP_MAX_FAILURES failures in a row (no
+ * While the target waits for the answer it preserves client frames
+ * and connection events for the normal receiver.  After
+ * NTP_MAX_FAILURES failures in a row (no
  * internet) it stops asking, so a range without internet does not
  * hold up the scores every 10 minutes.
  *
@@ -386,7 +408,7 @@ void esp01_time_check(void)
   }
 
   esp01_receive();                      // Deal with anything waiting
-  if ( aux_spool_available() != 0 )     // Still more (the input queue is full)
+  if ( esp01_receiving || (aux_spool_available() != 0) || (esp01_deferred_in != esp01_deferred_out) )
   {
     return;                             // Try again next time around
   }
@@ -416,6 +438,10 @@ void esp01_time_check(void)
  * VERSION first (esp01_new_session()): then the old shots are dropped
  * rather than put into its new session.
  *
+ * Live shots fired during the wait are held too (USB still gets them at
+ * once), so they go after the older ones.  The held and missed shots go
+ * to every PC: none of them has these.
+ *
  * A connecting PC gets the version line at once (the PC client waits
  * for it) and the settings after RESEND_WAIT.  Sending the settings
  * takes seconds, and esp01_send() throws away what comes in while it
@@ -423,6 +449,11 @@ void esp01_time_check(void)
  *
  *--------------------------------------------------------------*/
 #define RESEND_WAIT  (5UL * ONE_SECOND) // A new session asks for VERSION within 1 s
+
+bool esp01_resend_pending(void)
+{
+  return esp01_resend_link >= 0;
+}
 
 void esp01_resend
   (
@@ -483,17 +514,14 @@ void esp01_resend
  */
 void esp01_resend_check(void)
 {
-  int connection;
-
   if ( (esp01_resend_link < 0) || (esp01_resend_tick != 0) )
   {
     return;                             // Not now
   }
-  connection = esp01_resend_link;
   esp01_resend_link = -1;
   show_echo();                          // Send out the settings
-  esp01_resend(connection);
-  return;
+  esp01_resend(OUTPUT_EVERY_PC);        // No PC has these: shots held during the wait
+  return;                               // went to none, not only the one connecting
 }
 
 /*
@@ -512,7 +540,8 @@ void esp01_new_session(void)
   dropped = 0;
   for (i=0; i != SHOT_STRING; i++)
   {
-    if ( record[i].owed )
+    if ( record[i].owed                 // Shot numbers restart (rapid fire) and TEST 29 is always 99,
+      && ((long)(record[i].shot_ms - esp01_session_ms) < 0) ) // so go by when it was fired
     {
       record[i].owed = false;
       dropped++;
@@ -603,6 +632,9 @@ static unsigned long esp01_ntp
 
   t = 0;
   *ms = 0;
+  esp01_ntp_prefix_len = esp01_ntp_prefix_out = esp01_ntp_payload = 0;
+  esp01_ntp_forward = esp01_ntp_client = esp01_ntp_overflow = esp01_ntp_dropping = false;
+  esp01_ntp_active = true;
   AUX_SERIAL.print(T("AT+CIPSTART=4,\"UDP\",\"pool.ntp.org\",123\r\n"));
   if ( esp01_waitOK(0, esp01_MAX_WAITOK * 5) == false )   // Includes the DNS lookup
   {
@@ -612,6 +644,7 @@ static unsigned long esp01_ntp
     }
     AUX_SERIAL.print(T("AT+CIPCLOSE=4\r\n"));   // In case the link opened after all
     esp01_waitOK(0, esp01_MAX_WAITOK);
+    esp01_ntp_finish();
     return 0;
   }
 
@@ -638,15 +671,16 @@ static unsigned long esp01_ntp
     for ( i = 0; i != NTP_SIZE; i++ )   // The answer is binary
     {
       timer_new(&wdt_tick, 100);
-      while ( wdt_tick && (aux_spool_available() == 0) )
+      int input = -1;
+      while ( wdt_tick && ((input = esp01_ntp_read()) < 0) )
       {
         continue;
       }
-      if ( aux_spool_available() == 0 )
+      if ( input < 0 )
       {
         break;                          // Cut short
       }
-      ch = (byte)aux_spool_read();
+      ch = (byte)input;
       if ( i == 0 )
       {
         mode = ch & 7;
@@ -674,7 +708,138 @@ static unsigned long esp01_ntp
 
   AUX_SERIAL.print(T("AT+CIPCLOSE=4\r\n"));
   esp01_waitOK(0, esp01_MAX_WAITOK);
+  esp01_ntp_finish();
   return t;
+}
+
+// A client frame starts here: if it does not fit, it is dropped from here
+static void esp01_ntp_frame(void)
+{
+  esp01_deferred_frame = esp01_deferred_in;
+  esp01_ntp_dropping = false;
+}
+
+static void esp01_ntp_defer(char ch)
+{
+  unsigned int next = (esp01_deferred_in + 1) % NTP_DEFER_SIZE;
+  if ( esp01_ntp_dropping )
+  {
+    return;
+  }
+  if ( next == esp01_deferred_out )
+  {
+    // Never pass on a truncated command as though it were complete:
+    // drop this frame, and keep the complete ones (CONNECT, CLOSED) before it
+    esp01_deferred_in = esp01_deferred_frame;
+    esp01_ntp_dropping = true;
+    esp01_ntp_overflow = true;
+    Serial.print(T("\r\nesp01: Client input overflow during NTP\r\n"));
+    return;
+  }
+  esp01_deferred[esp01_deferred_in] = ch;
+  esp01_deferred_in = next;
+}
+
+// Separate +IPD payloads by link and CONNECT/CLOSED lines before matching
+// AT replies.  A client's payload may itself contain OK, ERROR or +IPD.
+// Prefixes and payload counts survive split serial reads and NTP retries.
+static int esp01_ntp_read(void)
+{
+  char ch;
+  unsigned int link, length, i;
+  bool possible, complete;
+
+  while ( true )
+  {
+    if ( esp01_ntp_forward )
+    {
+      ch = esp01_ntp_prefix[esp01_ntp_prefix_out++];
+      if ( esp01_ntp_prefix_out == esp01_ntp_prefix_len )
+      {
+        esp01_ntp_forward = false;
+        esp01_ntp_prefix_len = esp01_ntp_prefix_out = 0;
+      }
+      return (byte)ch;
+    }
+    if ( aux_spool_available() == 0 )
+    {
+      return -1;
+    }
+    ch = aux_spool_read();
+    if ( esp01_ntp_payload != 0 )
+    {
+      esp01_ntp_payload--;
+      if ( esp01_ntp_client )
+      {
+        esp01_ntp_defer(ch);
+        continue;
+      }
+      return (byte)ch;                   // Binary reply from the NTP link
+    }
+    if ( esp01_ntp_prefix_len == 0 )
+    {
+      if ( (ch != '+') && ((ch < '0') || (ch > '4')) )
+      {
+        return (byte)ch;
+      }
+    }
+    esp01_ntp_prefix[esp01_ntp_prefix_len++] = ch;
+    esp01_ntp_prefix[esp01_ntp_prefix_len] = 0;
+    complete = false;
+    possible = false;
+    link = 4;
+    length = 0;
+    if ( esp01_ntp_prefix[0] == '+' )
+    {
+      if ( esp01_ntp_prefix_len <= 5 )
+      {
+        possible = strncmp_P(esp01_ntp_prefix, PSTR("+IPD,"), esp01_ntp_prefix_len) == 0;
+      }
+      else
+      {
+        possible = ((ch >= '0') && (ch <= '9')) || (ch == ',');
+        complete = (ch == ':') && (sscanf_P(esp01_ntp_prefix, PSTR("+IPD,%u,%u:"), &link, &length) == 2);
+      }
+    }
+    else
+    {
+      link = esp01_ntp_prefix[0] - '0';
+      possible = (strncmp_P(esp01_ntp_prefix + 1, PSTR(",CONNECT\r\n"), esp01_ntp_prefix_len - 1) == 0)
+              || (strncmp_P(esp01_ntp_prefix + 1, PSTR(",CLOSED\r\n"), esp01_ntp_prefix_len - 1) == 0);
+      complete = possible && (ch == '\n');
+    }
+    if ( complete )
+    {
+      esp01_ntp_client = (link != 4);
+      esp01_ntp_payload = length;
+      if ( esp01_ntp_client )
+      {
+        esp01_ntp_frame();
+        for ( i = 0; i != esp01_ntp_prefix_len; i++ )
+        {
+          esp01_ntp_defer(esp01_ntp_prefix[i]);
+        }
+        esp01_ntp_prefix_len = 0;
+        continue;
+      }
+    }
+    if ( complete || !possible || (esp01_ntp_prefix_len == sizeof(esp01_ntp_prefix) - 1) )
+    {
+      esp01_ntp_forward = true;          // An AT reply or the NTP packet's header
+    }
+  }
+}
+
+static void esp01_ntp_finish(void)
+{
+  // A client frame may have started just as the final OK arrived.
+  // Keep any unclassified prefix ahead of the bytes still in AUX.
+  esp01_ntp_frame();
+  for ( unsigned int i = esp01_ntp_prefix_out; i < esp01_ntp_prefix_len; i++ )
+  {
+    esp01_ntp_defer(esp01_ntp_prefix[i]);
+  }
+  esp01_ntp_active = false;
 }
 
 /*----------------------------------------------------------------
@@ -704,9 +869,10 @@ static bool esp01_wait_for
   timer_new(&wdt_tick, max_wait);
   while ( wdt_tick )
   {
-    if ( aux_spool_available() != 0 )
+    int input = esp01_ntp_read();
+    if ( input >= 0 )
     {
-      ch = aux_spool_read();
+      ch = (char)input;
       if ( ch == (char)pgm_read_byte(&pattern[i]) )
       {
         i++;
@@ -1202,6 +1368,11 @@ void esp01_myIP
 
  static void esp01_flush(void)
  {
+   if ( esp01_ntp_active )
+   {
+     while ( esp01_ntp_read() >= 0 ) {}
+     return;
+   }
    while ( aux_spool_available() != 0 ) 
    {
     aux_spool_read();
@@ -1280,10 +1451,19 @@ static bool esp01_waitOK
   
   while ( wdt_tick )
   {
-    if ( aux_spool_available() != 0 ) 
+    int input = -1;
+    if ( esp01_ntp_active )
+    {
+      input = esp01_ntp_read();
+    }
+    else if ( aux_spool_available() != 0 )
+    {
+      input = (byte)aux_spool_read();
+    }
+    if ( input >= 0 )
     {
       wdt_tick = wait_time;
-      ch = aux_spool_read();
+      ch = (char)input;
       if ( DLT(DLT_DIAG) )
       {
         Serial.print(ch);
@@ -1658,14 +1838,22 @@ void esp01_receive(void)
 /*
  * Loop here while we have characters waiting for us
  */
-  while ( aux_spool_available() != 0 ) // Nothing is waiting for us
+  while ( (esp01_deferred_in != esp01_deferred_out) || (aux_spool_available() != 0) )
   {
     if ( (state == WAIT_DATA)          // Message data, but the queue is full?
         && (((esp01_in_ptr + 1) % sizeof(esp01_in_queue)) == esp01_out_ptr) )
     {
       break;                           // Leave the rest in the AUX spool until read_JSON()
     }                                  // has made room, rather than overwrite the queue
-    ch = aux_spool_read();             // Pull in the next byte
+    if ( esp01_deferred_in != esp01_deferred_out )
+    {
+      ch = esp01_deferred[esp01_deferred_out];
+      esp01_deferred_out = (esp01_deferred_out + 1) % NTP_DEFER_SIZE;
+    }
+    else
+    {
+      ch = aux_spool_read();
+    }
     switch (state)                       // What do we do with it?
     {
       case WAIT_IDLE:                   // Stay here until we see a + or ,
@@ -1683,15 +1871,15 @@ void esp01_receive(void)
         break;
 
       case WAIT_CONNECT:                // If the next character is NOT
-        if ( ch != s_connect[i] )       // from CONNECT
+        if ( (message_type & IS_CONNECT) && (ch != s_connect[i]) )
         {
           message_type &= ~IS_CONNECT;
         }
-        if ( ch != s_closed[i] )        // from CLOSED
+        if ( (message_type & IS_CLOSED) && (ch != s_closed[i]) )
         {
           message_type &= ~IS_CLOSED;
         }
-        if ( ch != s_ipd[i] )           // from IPD
+        if ( (message_type & IS_IPD) && (ch != s_ipd[i]) )
         {
           message_type &= ~IS_IPD;
         }
@@ -1708,6 +1896,7 @@ void esp01_receive(void)
           if ( connection < esp01_N_CONNECT ) // The ESP-01 allows 5, we keep track of 3
           {
             esp01_connect[connection] = true;// Record the connection
+            esp01_session_ms = millis();
           }
           POST_version();               // Send out the software version to keep the PC happy
           if ( connection < esp01_N_CONNECT )
@@ -1765,6 +1954,7 @@ void esp01_receive(void)
         }
         break;
     }
+    esp01_receiving = (state != WAIT_IDLE);
   }
 
  /*

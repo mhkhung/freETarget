@@ -489,7 +489,7 @@ static void sim_delay(unsigned long ms)
 }
 #define delay(ms) sim_delay(ms)
 
-static void esp01_flush(void) { while ( aux_spool_available() != 0 ) aux_spool_read(); }
+static void esp01_flush(void);
 static bool esp01_join(void);
 static void esp01_start_AP(void);
 static void esp01_print_escaped(char* s);
@@ -498,16 +498,19 @@ void esp01_close(unsigned int connection);
 static bool esp01_wait_for(const char* pattern, unsigned int max_wait);
 static unsigned long esp01_ntp(unsigned int* ms);
 static void esp01_set_time(unsigned int dlt);
+static int esp01_ntp_read(void);
+static void esp01_ntp_defer(char ch);
+static void esp01_ntp_finish(void);
 static volatile unsigned long esp01_ntp_tick;
 static unsigned int esp01_ntp_failures;
-static unsigned int receives;
-void esp01_receive(void) { receives++; }        // Deals with what is waiting
+void POST_version(void) { char version[] = "freETarget test\r\n"; output_to_all(version); }
 static unsigned int echoes;
 void show_echo(void) { echoes++; }              // The settings
 static void send_utc(shot_record_t* shot);
 long json_long;
 shot_record_t record[SHOT_STRING];              // The last shots, for a PC that missed them
 volatile unsigned int this_shot, last_shot;
+unsigned int shot_number;
 static volatile unsigned long esp01_resend_tick;
 static int esp01_resend_link = -1;
 
@@ -868,9 +871,8 @@ int main(void)
     CHECK(error_ms() < -2000, "Recheck: a 0.73 %% slow clock is only %lld ms behind after 5 minutes", error_ms());
 
     run_for(5UL * 60 * 1000);
-    receives = 0;
     esp01_time_check();
-    CHECK(starts() == 1 && receives == 1, "Recheck: %d requests, %u receives at 10 minutes", starts(), receives);
+    CHECK(starts() == 1, "Recheck: %d requests at 10 minutes", starts());
     CHECK(wall_clock_rate() > 7100 && wall_clock_rate() < 7500, "Recheck: rate %ld ppm, not about 7300", wall_clock_rate());
     for ( const std::string& c : esp.commands )
     {
@@ -928,6 +930,81 @@ int main(void)
 
 #ifdef RESEND_WAIT
   /*
+   * Use the real receive parser, not simulated connection callbacks:
+   * client traffic arriving during NTP must survive every AT wait.
+   */
+  {
+    auto idle = []() { for (int i = 0; i != 100; i++) { tick(); esp.deliver(); esp01_receive(); } };
+    auto drain = []() {
+      std::string text;
+      for (int i = 0; i != 1000; i++)
+      {
+        esp01_receive();
+        while (esp01_available()) text += esp01_read();
+        if (esp01_deferred_in == esp01_deferred_out && aux_spool_available() == 0) break;
+      }
+      return text;
+    };
+    std::string command = "{\"VERSION\":7}";
+    // Include strings that would fool an AT response matcher if TCP data
+    // were not separated before matching, and more than the 32-byte queue.
+    std::string payload = "{\"WIFI_SSID\":\"ERROR OK +IPD,4,48:" + std::string(90, 'x') + "\"}";
+    for (int failure = 0; failure != 3; failure++)
+    {
+      Network network = range;
+      start("RangeNet", "secret99", network);
+      idle();
+      esp01_resend_link = -1;
+      esp01_connect[1] = true;
+      esp.network.ntp = failure == 1 ? NTP_LOST_ONCE : failure == 2 ? NTP_NO_NET : NTP_GOOD;
+      esp.ntp_requests = 0;
+      esp01_ntp_tick = 0;
+      esp.send(10, "0,CONNECT\r\n+IPD,0,13:" + command);
+      std::string frame = "+IPD,0," + std::to_string(payload.size()) + ":" + payload;
+      esp.send(55, frame.substr(0, 9));
+      esp.send(56, frame.substr(9));
+      esp.send(83, "1,CLOSED\r\n");  // Coincides with the final close/OK on a good exchange
+      esp01_time_check();
+      CHECK(!esp01_ntp_overflow, "NTP traffic: defer buffer overflowed");
+      CHECK(drain() == command + payload, "NTP traffic: client bytes changed or disappeared (case %d)", failure);
+      CHECK(esp01_connect[0] && !esp01_connect[1] && esp01_resend_link == 0,
+            "NTP traffic: connection events lost (case %d)", failure);
+      CHECK(esp.ntp_requests == (failure == 1 ? 2 : failure == 2 ? 0 : 1),
+            "NTP traffic: client payload confused the NTP exchange (case %d)", failure);
+      CHECK(!esp01_receiving, "NTP traffic: receiver left in a partial frame");
+    }
+
+    // Do not start NTP halfway through a frame already being received.
+    start("RangeNet", "secret99", range);
+    idle();
+    esp.ready.insert(esp.ready.end(), {'+', 'I', 'P'});
+    esp01_receive();
+    size_t commands = esp.commands.size();
+    esp01_ntp_tick = 0;
+    esp01_time_check();
+    CHECK(esp.commands.size() == commands, "NTP traffic: lookup started in a split client header");
+    esp.send(1, "D,0,13:" + command);
+    tick();
+    CHECK(drain() == command, "NTP traffic: split client header was lost");
+    // Too much for the buffer: only that frame goes, not the CONNECT before it or the frame after
+    start("RangeNet", "secret99", range);
+    idle();
+    esp01_resend_link = -1;
+    esp01_connect[0] = false;
+    esp.ntp_requests = 0;
+    esp01_ntp_tick = 0;
+    std::string big = "{\"NAME_ID\":\"" + std::string(NTP_DEFER_SIZE, 'y') + "\"}";
+    esp.send(10, "0,CONNECT\r\n+IPD,0," + std::to_string(big.size()) + ":" + big + "+IPD,0,13:" + command);
+    esp01_time_check();
+    CHECK(esp01_ntp_overflow, "NTP overflow: a frame bigger than the buffer was not noticed");
+    CHECK(drain() == command, "NTP overflow: the frame after the big one was lost or the big one kept");
+    CHECK(esp01_connect[0] && esp01_resend_link == 0, "NTP overflow: the CONNECT before the big frame was lost");
+    CHECK(esp.ntp_requests == 1, "NTP overflow: %d NTP requests", esp.ntp_requests);
+
+    printf("  NTP traffic: preserved reconnects, closes and split client frames through replies, retries and DNS failure\n");
+  }
+
+  /*
    * Shots fired while the PC is away go to it when it connects again,
    * oldest first, over WiFi only, and once.  Not into a new session.
    */
@@ -937,6 +1014,7 @@ int main(void)
       shot_record_t* r = &record[this_shot];
       memset(r, 0, sizeof(*r));
       r->shot_number = ++number;
+      shot_number = number + 1;
       r->xphys_mm = number;
       r->yphys_mm = -1.5;
       r->shot_time = 1000UL * number;
@@ -950,6 +1028,8 @@ int main(void)
       esp01_connect[link] = true;
       send_state[link] = SEND_OFF;
       esp01_resend_link = link;
+      tick();                                   // A shot and a connection are not in the same ms
+      esp01_session_ms = now_ms;
       timer_new(&esp01_resend_tick, RESEND_WAIT);
     };
     auto wait = [](unsigned long ms) { while ( ms-- ) { tick(); esp.deliver(); esp.ready.clear(); } };
@@ -1032,17 +1112,20 @@ int main(void)
     CHECK(shots(esp.sent_to[1]) == "10,11", "Next shot: got %s, not 10,11", shots(esp.sent_to[1]).c_str());
 
     /*
-     * A shot during the wait goes at once; the missed ones after the wait
+     * A shot during the wait stays behind the older shots; USB gets it at once
      */
     esp01_connect[1] = false;
     fire(false);
     connects(1);
     esp.sent_to.clear();
+    serial_out.clear();
+    display_port.out.clear();
     fire(false);
-    CHECK(shots(esp.sent_to[1]) == "13", "Shot in the wait: got %s, not 13", shots(esp.sent_to[1]).c_str());
+    CHECK(esp.sent_to[1].empty(), "Shot in the wait: live shot overtook the backlog");
+    CHECK(shots(serial_out) == "13" && shots(display_port.out) == "13", "Shot in the wait: local outputs did not get 13");
     wait(RESEND_WAIT);
     esp01_resend_check();
-    CHECK(shots(esp.sent_to[1]) == "13,12" && owed() == 0, "Shot in the wait: got %s, not 13,12", shots(esp.sent_to[1]).c_str());
+    CHECK(shots(esp.sent_to[1]) == "12,13" && owed() == 0, "Shot in the wait: got %s, not 12,13", shots(esp.sent_to[1]).c_str());
 
     /*
      * The PC drops again while getting them: the rest wait for the next time
@@ -1097,6 +1180,53 @@ int main(void)
     fire(true);
     CHECK(owed() == 0, "SEND_MISS 0: an unsent miss is owed");
     json_send_miss = 1;
+
+    // VERSION drops only the old session's backlog.  Shots captured
+    // during the handshake are held too, and belong to the new session.
+    esp01_connect[0] = esp01_connect[1] = esp01_connect[2] = false;
+    fire(false);
+    connects(0);
+    esp.sent_to.clear();
+    fire(false);
+    unsigned int fresh = number;
+    esp01_new_session();
+    wait(RESEND_WAIT);
+    esp01_resend_check();
+    CHECK(shots(esp.sent_to[0]) == std::to_string(fresh) && owed() == 0,
+          "New session: held live shot was dropped or old backlog replayed: %s", shots(esp.sent_to[0]).c_str());
+
+    /*
+     * Shot numbers are no guide: TEST 29 is always 99, rapid fire starts
+     * again at 1.  Before the connection is the old session's, after is the new.
+     */
+    esp01_connect[0] = false;
+    number = 98; fire(false);                   // TEST 29
+    number = 98; fire(false);
+    number = 40; fire(false);                   // Before rapid fire
+    connects(0);
+    esp.sent_to.clear();
+    number = 0; fire(false);                    // Rapid fire starts at 1
+    number = 98; fire(false);                   // TEST 29 again
+    esp01_new_session();
+    wait(RESEND_WAIT);
+    esp01_resend_check();
+    CHECK(shots(esp.sent_to[0]) == "1,99" && owed() == 0, "Shot numbers: new session got %s, not 1,99", shots(esp.sent_to[0]).c_str());
+
+    /*
+     * A second PC connects while the first stays: shots held during the
+     * wait go to both, once each
+     */
+    esp01_connect[0] = true;
+    esp01_connect[1] = esp01_connect[2] = false;
+    number = 200;
+    connects(2);
+    esp.sent_to.clear();
+    fire(false);
+    CHECK(esp.sent_to.empty(), "Second PC: live shot not held during the wait");
+    wait(RESEND_WAIT);
+    esp01_resend_check();
+    CHECK(shots(esp.sent_to[0]) == "201" && shots(esp.sent_to[2]) == "201" && owed() == 0,
+          "Second PC: first PC got %s, second got %s, not 201 each", shots(esp.sent_to[0]).c_str(), shots(esp.sent_to[2]).c_str());
     printf("  Resend: missed shots sent on reconnect, oldest first, not into a new session\n");
   }
 #endif
