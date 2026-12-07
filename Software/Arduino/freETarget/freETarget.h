@@ -91,7 +91,13 @@ struct shot_r
   unsigned int sensor_status;   // Triggering register
   unsigned long shot_time;      // Shot time since start of after tabata start
   unsigned long shot_ms;        // millis() when the shot was captured, for the time of day
+  byte          sent;           // How reduce() sent it: SENT_NONE, SENT_SCORE or SENT_MISS
+  bool          owed;           // No PC got it: send it again when one connects
 };
+
+#define SENT_NONE  0            // Not sent (yet)
+#define SENT_SCORE 1            // Sent with send_score()
+#define SENT_MISS  2            // Sent with send_miss()
 
 typedef struct shot_r shot_record_t;
 

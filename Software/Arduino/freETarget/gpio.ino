@@ -1281,14 +1281,25 @@ int json_spool_available(void)
 static char         wifi_batch[WIFI_BATCH_SIZE];
 static unsigned int wifi_batch_len;         // Bytes waiting in wifi_batch
 static unsigned int wifi_batch_depth;       // Nested output_begin() calls
+static bool         wifi_reached;           // Every piece since output_begin() reached a PC
+static int          wifi_only = OUTPUT_EVERYWHERE; // Or a PC (or every PC) over WiFi only
 
 static void wifi_send_all(char* str)
 {
   unsigned int i;
+  bool reached = false;
 
   for (i=0; i != esp01_N_CONNECT; i++ )
   {
-    esp01_send(str, i);
+    if ( ((wifi_only < 0) || (wifi_only == (int)i))  // Every PC, or this one
+        && esp01_send(str, i) )
+    {
+      reached = true;
+    }
+  }
+  if ( reached == false )
+  {
+    wifi_reached = false;
   }
   return;
 }
@@ -1306,7 +1317,30 @@ static void wifi_flush(void)
 
 void output_begin(void)
 {
+  if ( wifi_batch_depth == 0 )
+  {
+    wifi_reached = true;                    // Until a piece reaches no PC
+  }
   wifi_batch_depth++;
+  return;
+}
+
+/*
+ * After output_end(): true if a PC got all of it over WiFi
+ */
+bool output_reached_wifi(void)
+{
+  return wifi_reached;
+}
+
+/*
+ * Send only over WiFi, to this connection or OUTPUT_EVERY_PC, and not
+ * to USB or the display, until output_wifi_only(OUTPUT_EVERYWHERE).
+ * For a PC getting the shots it missed.
+ */
+void output_wifi_only(int connection)
+{
+  wifi_only = connection;
   return;
 }
 
@@ -1328,8 +1362,11 @@ void output_end(void)
   unsigned int i, j;              // Iteration Counter
   unsigned int len;               // Length of str
   
-  Serial.print(str);              // Main USB port
-  DISPLAY_SERIAL.print(str);      // Display Serial Port
+  if ( wifi_only == OUTPUT_EVERYWHERE ) // Not just for the PCs
+  {
+    Serial.print(str);            // Main USB port
+    DISPLAY_SERIAL.print(str);    // Display Serial Port
+  }
 
 /*
  * Determine how the output is going to the auxilary port
@@ -1446,6 +1483,8 @@ void aquire(void)
   record[this_shot].shot_number = shot_number++;    // Record the shot number and increment
   record[this_shot].xphys_mm  = 0;
   record[this_shot].yphys_mm  = 0;                  // Assume we hit a 10.9
+  record[this_shot].sent      = SENT_NONE;          // Not sent yet
+  record[this_shot].owed      = false;
   this_shot = (this_shot+1) % SHOT_STRING;          // Prepare for the next shot
 
 /*

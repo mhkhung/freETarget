@@ -985,6 +985,46 @@ static void send_utc(shot_record_t* shot)
 
 /*----------------------------------------------------------------
  *
+ * function: send_shot
+ *
+ * brief: Send a shot as a score or a miss, and remember it
+ *
+ * return: None
+ *
+ *----------------------------------------------------------------
+ *
+ * reduce() sends each shot through here.  The shot remembers how it
+ * was sent, and whether a PC got it over WiFi.  If none did (the PC
+ * was away), it is owed: esp01_resend() sends it when a PC connects,
+ * or before the next shot.
+ *
+ *--------------------------------------------------------------*/
+void send_shot
+  (
+  shot_record_t* shot,                    // The shot
+  byte           how                      // SENT_SCORE or SENT_MISS
+  )
+{
+  esp01_resend(-1);                       // Older shots a PC missed go first
+
+  shot->sent = how;
+  shot->owed = false;
+  output_begin();                         // So output_reached_wifi() covers just this shot
+  if ( how == SENT_SCORE )
+  {
+    send_score(shot);
+  }
+  else
+  {
+    send_miss(shot);                      // Sends nothing if SEND_MISS is off
+  }
+  output_end();
+  shot->owed = esp01_is_present() && (output_reached_wifi() == false);
+  return;
+}
+
+/*----------------------------------------------------------------
+ *
  * function: remap_target
  *
  * brief: Remaps shot into a different target

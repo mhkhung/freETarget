@@ -64,6 +64,8 @@ static bool esp01_station = false;      // TRUE if joined json_wifi_ssid, FALSE 
 static bool esp01_mDNS = false;         // TRUE if answering to FET-<name>.local
 static volatile unsigned long esp01_ntp_tick; // Time to the next time of day check
 static unsigned int esp01_ntp_failures; // Time of day checks failed in a row
+static volatile unsigned long esp01_resend_tick; // Wait after a PC connects
+static int  esp01_resend_link = -1;     // The PC that connected, waiting for the shots it missed
 
 static char esp01_in_queue[32];         // Place to store incoming characters
 static int  esp01_in_ptr;               // Queue in pointer
@@ -389,6 +391,137 @@ void esp01_time_check(void)
     return;                             // Try again next time around
   }
   esp01_set_time(DLT_INFO);
+  return;
+}
+
+/*----------------------------------------------------------------
+ *
+ * function: esp01_resend
+ *
+ * brief:    Send the shots no PC got
+ *
+ * return:   None
+ *
+ *----------------------------------------------------------------
+ *
+ * A shot fired while the PC is away (out of range, its WiFi dropped)
+ * reaches no one.  send_shot() marks it owed, and it stays in record[]
+ * for the next SHOT_STRING shots.  Owed shots go out, oldest first and
+ * over WiFi only, when a PC connects again or before the next shot.
+ *
+ * The PC client starts a new session when it is connected by hand,
+ * and asks for the VERSION first.  When it loses the link it connects
+ * again by itself, in the same session, without asking.  So a PC that
+ * connects gets its shots RESEND_WAIT later, unless it asks for the
+ * VERSION first (esp01_new_session()): then the old shots are dropped
+ * rather than put into its new session.
+ *
+ * A connecting PC gets the version line at once (the PC client waits
+ * for it) and the settings after RESEND_WAIT.  Sending the settings
+ * takes seconds, and esp01_send() throws away what comes in while it
+ * sends: the client's VERSION request used to be lost that way.
+ *
+ *--------------------------------------------------------------*/
+#define RESEND_WAIT  (5UL * ONE_SECOND) // A new session asks for VERSION within 1 s
+
+void esp01_resend
+  (
+  int connection                        // To this PC, or OUTPUT_EVERY_PC
+  )
+{
+  unsigned int i, first, sent;
+  shot_record_t* shot;
+
+  if ( (connection == OUTPUT_EVERY_PC) && (esp01_resend_link >= 0) )
+  {
+    return;                             // A PC just connected: see if it starts a new session
+  }
+
+  sent = 0;
+  first = this_shot;                    // The oldest shot
+  for (i=0; i != SHOT_STRING; i++)
+  {
+    shot = &record[(first + i) % SHOT_STRING];
+    if ( shot->owed == false )
+    {
+      continue;
+    }
+    if ( (connection == OUTPUT_EVERY_PC) ? (esp01_connected() == false) : (esp01_connect[connection] == false) )
+    {
+      break;                            // No one to send it to
+    }
+    output_wifi_only(connection);       // USB and the display have it already
+    output_begin();
+    if ( shot->sent == SENT_SCORE )
+    {
+      send_score(shot);
+    }
+    else
+    {
+      send_miss(shot);
+    }
+    output_end();
+    output_wifi_only(OUTPUT_EVERYWHERE);
+    if ( output_reached_wifi() == false )
+    {
+      break;                            // Lost the PC again: next time
+    }
+    shot->owed = false;
+    sent++;
+  }
+
+  if ( (sent != 0) && DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("\r\nesp01: Sent ")); Serial.print(sent); Serial.print(T(" shots the PC missed\r\n"));
+  }
+  return;
+}
+
+/*
+ * From loop(), with no shot waiting: RESEND_WAIT after a PC connects,
+ * send the settings and the shots it missed
+ */
+void esp01_resend_check(void)
+{
+  int connection;
+
+  if ( (esp01_resend_link < 0) || (esp01_resend_tick != 0) )
+  {
+    return;                             // Not now
+  }
+  connection = esp01_resend_link;
+  esp01_resend_link = -1;
+  show_echo();                          // Send out the settings
+  esp01_resend(connection);
+  return;
+}
+
+/*
+ * {"VERSION":..} came in.  If a PC just connected, it is starting a
+ * new session: the shots before it don't belong there
+ */
+void esp01_new_session(void)
+{
+  unsigned int i, dropped;
+
+  if ( esp01_resend_link < 0 )
+  {
+    return;                             // Not just after a connection
+  }
+
+  dropped = 0;
+  for (i=0; i != SHOT_STRING; i++)
+  {
+    if ( record[i].owed )
+    {
+      record[i].owed = false;
+      dropped++;
+    }
+  }
+  if ( (dropped != 0) && DLT(DLT_CRITICAL) )
+  {
+    Serial.print(T("\r\nesp01: New session, ")); Serial.print(dropped); Serial.print(T(" earlier shots not sent\r\n"));
+  }
   return;
 }
 
@@ -1577,7 +1710,15 @@ void esp01_receive(void)
             esp01_connect[connection] = true;// Record the connection
           }
           POST_version();               // Send out the software version to keep the PC happy
-          show_echo();                  // Send out the settings
+          if ( connection < esp01_N_CONNECT )
+          {
+            esp01_resend_link = connection; // and later on the settings, and the shots it missed
+            timer_new(&esp01_resend_tick, RESEND_WAIT);
+          }
+          else
+          {
+            show_echo();                // Send out the settings
+          }
           state = WAIT_IDLE;            // and go back to waiting
         }
         if ( (message_type & IS_CLOSED) && (s_closed[i] == 0) )         // Reached the end of CLOSED?

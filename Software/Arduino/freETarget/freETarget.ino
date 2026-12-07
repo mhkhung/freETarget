@@ -203,6 +203,7 @@ void loop()
       if ( (state == WAIT) && (this_shot == last_shot) )  // Waiting, nothing to score
       {
         esp01_time_check();             // Keep the time of day right
+        esp01_resend_check();           // and send a PC that came back what it missed
       }
       break;
 
@@ -529,7 +530,7 @@ unsigned int reduce(void)
       Serial.print(T("Discarding shot: ")); Serial.print(first); Serial.print(T("\r\nTrigger: ")); 
     }
     last_shot = this_shot;
-    send_miss(&record[first]);                                  // The discarded shot, not the empty
+    send_shot(&record[first], SENT_MISS);                                  // The discarded shot, not the empty
     return FINISH;                                              // slot after it.  Throw out any shots while dark
   }
   
@@ -568,7 +569,7 @@ unsigned int reduce(void)
         }
       } 
 
-      send_score(&record[last_shot]);
+      send_shot(&record[last_shot], SENT_SCORE);
       rapid_red(0);
       rapid_green(1);                                           // Turn off the RED and turn on the GREEN
     }
@@ -579,7 +580,7 @@ unsigned int reduce(void)
         Serial.print(T("Shot miss...\r\n"));
       }
       blink_fault(SHOT_MISS);
-      send_miss(&record[last_shot]);
+      send_shot(&record[last_shot], SENT_MISS);
       rapid_green(0);
       rapid_red(1);                                             // Show a miss
     }

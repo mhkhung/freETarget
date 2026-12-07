@@ -502,8 +502,14 @@ static volatile unsigned long esp01_ntp_tick;
 static unsigned int esp01_ntp_failures;
 static unsigned int receives;
 void esp01_receive(void) { receives++; }        // Deals with what is waiting
+static unsigned int echoes;
+void show_echo(void) { echoes++; }              // The settings
 static void send_utc(shot_record_t* shot);
 long json_long;
+shot_record_t record[SHOT_STRING];              // The last shots, for a PC that missed them
+volatile unsigned int this_shot, last_shot;
+static volatile unsigned long esp01_resend_tick;
+static int esp01_resend_link = -1;
 
 #include "esp01_clock_host.inc"                 // wall_clock.ino, empty for older sketches
 #include "esp01_host.inc"
@@ -917,6 +923,181 @@ int main(void)
     run_for(NTP_RECHECK);
     esp01_time_check();
     CHECK(starts() == 0, "No SSID: asked the time server");
+  }
+#endif
+
+#ifdef RESEND_WAIT
+  /*
+   * Shots fired while the PC is away go to it when it connects again,
+   * oldest first, over WiFi only, and once.  Not into a new session.
+   */
+  {
+    static unsigned int number;
+    auto fire = [](bool miss) {                 // What aquire() and reduce() do with a shot
+      shot_record_t* r = &record[this_shot];
+      memset(r, 0, sizeof(*r));
+      r->shot_number = ++number;
+      r->xphys_mm = number;
+      r->yphys_mm = -1.5;
+      r->shot_time = 1000UL * number;
+      r->shot_ms = now_ms;
+      last_shot = this_shot;
+      this_shot = (this_shot + 1) % SHOT_STRING;
+      send_shot(&record[last_shot], miss ? SENT_MISS : SENT_SCORE);
+      last_shot = this_shot;
+    };
+    auto connects = [](int link) {              // What esp01_receive() does on n,CONNECT
+      esp01_connect[link] = true;
+      send_state[link] = SEND_OFF;
+      esp01_resend_link = link;
+      timer_new(&esp01_resend_tick, RESEND_WAIT);
+    };
+    auto wait = [](unsigned long ms) { while ( ms-- ) { tick(); esp.deliver(); esp.ready.clear(); } };
+    auto shots = [](const std::string& text) { // The shot numbers in text, in order
+      std::string list;
+      for ( size_t at = text.find("\"shot\":"); at != std::string::npos; at = text.find("\"shot\":", at + 1) )
+      {
+        list += (list.empty() ? "" : ",") + std::to_string(atoi(text.c_str() + at + 7));
+      }
+      return list;
+    };
+    auto owed = []() { int n = 0; for ( int i = 0; i != SHOT_STRING; i++ ) n += record[i].owed; return n; };
+
+    start("RangeNet", "secret99", range);
+    memset(record, 0, sizeof(record));
+    this_shot = last_shot = 7;                  // Part way round
+    number = 0;
+
+    esp01_connect[0] = true;                    // The PC is there
+    fire(false); fire(false);
+    CHECK(shots(esp.sent_to[0]) == "1,2" && owed() == 0, "PC there: got %s, %d owed", shots(esp.sent_to[0]).c_str(), owed());
+
+    esp01_connect[0] = false;                   // Out of range
+    serial_out.clear();
+    display_port.out.clear();
+    fire(false); fire(true); fire(false);
+    std::string usb = serial_out;
+    CHECK(shots(usb) == "3,4,5" && owed() == 3, "PC away: USB got %s, %d owed", shots(usb).c_str(), owed());
+
+    connects(1);                                // Back, on another connection
+    esp.sent_to.clear();
+    serial_out.clear();
+    display_port.out.clear();
+    echoes = 0;
+    esp01_resend_check();
+    CHECK(esp.sent_to.empty() && echoes == 0, "Came back: sent at once, before a new session could say so");
+    wait(RESEND_WAIT);
+    esp01_resend_check();
+    CHECK(echoes == 1, "Came back: settings sent %u times", echoes);
+    CHECK(esp.sent_to[1] == usb, "Came back: PC got\n%s\nnot what USB got\n%s", esp.sent_to[1].c_str(), usb.c_str());
+    CHECK(esp.sent_to[1].find("\"shot\":4, \"miss\":1") != std::string::npos, "Came back: the miss is not a miss");
+    CHECK(shots(serial_out).empty() && display_port.out.empty(), "Came back: USB and display got them again\n%s", serial_out.c_str());
+    CHECK(serial_out.find("Sent 3 shots") != std::string::npos, "Came back: not logged\n%s", serial_out.c_str());
+    CHECK(owed() == 0 && esp01_resend_link < 0, "Came back: %d still owed", owed());
+    esp.sent_to.clear();
+    fire(false);
+    wait(RESEND_WAIT);
+    esp01_resend_check();
+    CHECK(shots(esp.sent_to[1]) == "6", "Came back: then got %s, not just 6", shots(esp.sent_to[1]).c_str());
+
+    /*
+     * Connected by hand: the PC client asks for the VERSION and starts a
+     * new session.  The shots before don't belong in it.
+     */
+    esp01_connect[1] = false;
+    fire(false); fire(false);
+    connects(1);
+    esp.sent_to.clear();
+    serial_out.clear();
+    wait(800);
+    esp01_new_session();                        // {"VERSION":7}
+    echoes = 0;
+    wait(RESEND_WAIT);
+    esp01_resend_check();
+    CHECK(echoes == 1 && esp.sent_to.empty(), "New session: settings sent %u times, shots %s", echoes, shots(esp.sent_to[1]).c_str());
+    fire(false);
+    CHECK(shots(esp.sent_to[1]) == "9" && owed() == 0, "New session: got %s, not just 9", shots(esp.sent_to[1]).c_str());
+    CHECK(serial_out.find("2 earlier shots not sent") != std::string::npos, "New session: not logged\n%s", serial_out.c_str());
+    esp01_new_session();                        // Asked again later: nothing to do with a connection
+    CHECK(serial_out.find("0 earlier") == std::string::npos, "New session: logged nothing dropped");
+
+    /*
+     * Connected without the wait (n,CONNECT lost): owed shots go before the next one
+     */
+    esp01_connect[1] = false;
+    fire(false);
+    esp01_connect[1] = true;
+    esp.sent_to.clear();
+    fire(false);
+    CHECK(shots(esp.sent_to[1]) == "10,11", "Next shot: got %s, not 10,11", shots(esp.sent_to[1]).c_str());
+
+    /*
+     * A shot during the wait goes at once; the missed ones after the wait
+     */
+    esp01_connect[1] = false;
+    fire(false);
+    connects(1);
+    esp.sent_to.clear();
+    fire(false);
+    CHECK(shots(esp.sent_to[1]) == "13", "Shot in the wait: got %s, not 13", shots(esp.sent_to[1]).c_str());
+    wait(RESEND_WAIT);
+    esp01_resend_check();
+    CHECK(shots(esp.sent_to[1]) == "13,12" && owed() == 0, "Shot in the wait: got %s, not 13,12", shots(esp.sent_to[1]).c_str());
+
+    /*
+     * The PC drops again while getting them: the rest wait for the next time
+     */
+    esp01_connect[1] = false;
+    fire(false); fire(false);
+    esp.network.link = LINK_NO_ACK;
+    connects(1);
+    wait(RESEND_WAIT);
+    esp.sent_to.clear();
+    esp01_resend_check();
+    CHECK(owed() == 2 && !esp01_connect[1], "Dropped again: %d owed, connected %d", owed(), esp01_connect[1]);
+    esp.network.link = LINK_GOOD;
+    connects(0);
+    wait(RESEND_WAIT);
+    esp.sent_to.clear();
+    esp01_resend_check();
+    CHECK(shots(esp.sent_to[0]) == "14,15" && owed() == 0, "Dropped again: then got %s, not 14,15", shots(esp.sent_to[0]).c_str());
+
+    /*
+     * Away for 25 shots: the last 20 come back
+     */
+    esp01_connect[0] = false;
+    for ( int i = 0; i != 25; i++ ) fire(i % 7 == 3);
+    connects(0);
+    wait(RESEND_WAIT);
+    esp.sent_to.clear();
+    esp.commands.clear();
+    esp01_resend_check();
+    std::string expect;
+    for ( int i = 21; i <= 40; i++ ) expect += (expect.empty() ? "" : ",") + std::to_string(i);
+    CHECK(shots(esp.sent_to[0]) == expect, "25 away: got %s", shots(esp.sent_to[0]).c_str());
+    CHECK(count_sends() == 20, "25 away: %d AT+CIPSEND for 20 shots", count_sends());
+
+    /*
+     * Owed means no PC got it: a second PC coming back gets nothing
+     */
+    esp01_connect[0] = true;
+    esp01_connect[2] = false;
+    fire(false);
+    connects(2);
+    wait(RESEND_WAIT);
+    esp.sent_to.clear();
+    esp01_resend_check();
+    CHECK(esp.sent_to.empty() && owed() == 0, "Second PC: got %s", shots(esp.sent_to[2]).c_str());
+
+    /*
+     * Misses not sent (SEND_MISS 0) are not owed
+     */
+    json_send_miss = 0;
+    esp01_connect[0] = esp01_connect[2] = false;
+    fire(true);
+    CHECK(owed() == 0, "SEND_MISS 0: an unsent miss is owed");
+    json_send_miss = 1;
+    printf("  Resend: missed shots sent on reconnect, oldest first, not into a new session\n");
   }
 #endif
 

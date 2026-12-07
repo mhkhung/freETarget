@@ -29,6 +29,9 @@ void         esp01_broadcast(void);               // Just blab out a count
 void         esp01_myIP(char* s);                 // Obtain the working IP address
 bool         esp01_hostname(char* s);             // FET-<name>.local if mDNS is running
 void         esp01_time_check(void);              // Check the time of day every 10 minutes
+void         esp01_resend(int connection);         // Send the shots no PC got (OUTPUT_EVERY_PC: to every PC)
+void         esp01_resend_check(void);            // A while after a PC connects, send it what it missed
+void         esp01_new_session(void);             // The PC asked for the VERSION: forget what it missed
 
 /*
  * Definitions

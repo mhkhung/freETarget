@@ -46,6 +46,7 @@ void rotate_hit(unsigned int location, shot_record_t* shot);  // Rotate the shot
 bool find_xy_3D(sensor_t* sensor, double estimate, double z_offset_clock);  // Estimated position including slant range
 void send_timer(int sensor_status);                           // Show debugging information 
 void send_miss(shot_record_t* shot);                          // Send a miss message
+void send_shot(shot_record_t* shot, byte how);                // Send as a score or miss, and remember it
 double speed_of_sound(double temperature, int relative_humidity); // Speed of sound in mm/us
 
 #endif

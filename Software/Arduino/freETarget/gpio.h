@@ -34,6 +34,10 @@ void multifunction_wait_open(void);                       // Wait for both multi
 void output_to_all(char* s);                              // Multipurpose driver
 void output_begin(void);                                  // Collect WiFi output until output_end()
 void output_end(void);                                    // Send what was collected
+bool output_reached_wifi(void);                           // After output_end(): a PC got it all
+void output_wifi_only(int connection);                    // Only to this PC, or:
+#define OUTPUT_EVERY_PC    -1                             //   every PC over WiFi
+#define OUTPUT_EVERYWHERE  -2                             //   USB, display and every PC
 void char_to_all(char ch);                                // Output a single character
 void digital_test(void);                                  // Execute the digital test
 void paper_on_off(bool on);                               // Turn the motor on or off

@@ -43,11 +43,13 @@ test_esp01: test_esp01.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.ino 
 	        esp01_join? esp01_start_AP? esp01_print_escaped? esp01_start_mDNS? esp01_hostname? esp01_myIP \
 	        MAX_RETRY SEND_OFF SEND_BUSY SEND_WAIT SEND_ERROR esp01_close esp01_send \
 	        NTP_SIZE? NTP_TX_TIME? NTP_TO_UNIX? NTP_TRIES? NTP_WAIT? esp01_ntp? esp01_wait_for? \
-	        NTP_RECHECK? NTP_RETRY? NTP_MAX_FAILURES? esp01_time_check? esp01_set_time? > esp01_host.inc
+	        NTP_RECHECK? NTP_RETRY? NTP_MAX_FAILURES? esp01_time_check? esp01_set_time? \
+	        RESEND_WAIT? esp01_resend? esp01_resend_check? esp01_new_session? esp01_connected > esp01_host.inc
 	$(CLOCK_EXTRACT) > esp01_clock_host.inc
 	python3 extract.py $(SKETCH) gpio WIFI_BATCH_SIZE? wifi_batch? wifi_batch_len? wifi_batch_depth? \
-	        wifi_send_all? wifi_flush? output_begin? output_end? output_to_all > esp01_gpio_host.inc
-	python3 extract.py $(SKETCH) compute_hit send_utc? send_score send_miss > esp01_score_host.inc
+	        wifi_reached? wifi_only? wifi_send_all? wifi_flush? output_begin? output_reached_wifi? output_wifi_only? \
+	        output_end? output_to_all > esp01_gpio_host.inc
+	python3 extract.py $(SKETCH) compute_hit send_utc? send_score send_miss send_shot? > esp01_score_host.inc
 	$(CXX) $(CXXFLAGS) -o $@ test_esp01.cpp
 
 test_wall_clock: test_wall_clock.cpp arduino_stub.h extract.py $(wildcard $(SKETCH)/*.ino $(SKETCH)/*.h)

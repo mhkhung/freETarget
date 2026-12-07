@@ -72,6 +72,7 @@ void self_test(uint16_t test);
 void show_sensor_status(unsigned int sensor_status, shot_record_t* shot);  // Display the sensor status as text
 void blink_fault(unsigned int fault_code);                      // Blink a fault
 void POST_version(void);        // Show the version string
+void version_request(int x);   // {"VERSION":..} from the PC
 void POST_LEDs(void);           // Verify the LED operation
 bool POST_counters(void);       // Verify the counter operation
 void POST_trip_point(void);     // Display the set point

@@ -57,7 +57,9 @@ void rapid_enable(unsigned int) {}
 void setup(void) {}
 void gen_position(int) {}
 void tabata_enable(unsigned int) {}
-void POST_version(void) {}
+static unsigned int versions;
+void POST_version(void) { versions++; }
+void version_request(int) { versions++; }      // Sketches that tell esp01_new_session() first
 void compute_vset_PWM(double) {}
 void self_test(uint16_t) {}
 void drive_paper(void) {}
@@ -163,6 +165,13 @@ int main(void)
   command("{\"PAPER_TIME\":60}");
   CHECK(time_calls == 2 && json_paper_time == 60, "PAPER_TIME: %u TIME calls, PAPER_TIME %d", time_calls, json_paper_time);
 #endif
+
+  /*
+   * The PC client asks for the VERSION when it starts a session
+   */
+  versions = 0;
+  command("{\"VERSION\":7}");
+  CHECK(versions == 1, "VERSION: answered %u times", versions);
 
   /*
    * A '?' shows the status and reports that input was read

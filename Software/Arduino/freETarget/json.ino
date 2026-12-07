@@ -130,7 +130,7 @@ const json_message JSON[] PROGMEM = {      // In flash, read with json_entry()
   {"\"TIME\":",           0,                                 0,                IS_INT32,  &wall_clock_from_client, 0,                0 },    // Set or read the time of day (Unix seconds)
   {"\"TOKEN\":",          &json_token,                       0,                IS_INT16,  0,                NONVOL_TOKEN,            0 },    // Token ring state
   {"\"TRACE\":",          0,                                 0,                IS_INT16,  &set_trace,       0,                       0 },    // Enter / exit diagnostic trace
-  {"\"VERSION\":",        0,                                 0,                IS_INT16,  &POST_version,    0,                       0 },    // Return the version string
+  {"\"VERSION\":",        0,                                 0,                IS_INT16,  &version_request, 0,                       0 },    // Return the version string
   {"\"V_SET\":",          0,                                 &json_vset,       IS_FLOAT,  &compute_vset_PWM,NONVOL_VSET,             0 },    // Set the voltage reference
   {"\"WIFI_CHANNEL\":",   &json_wifi_channel,                0,                IS_INT16,  0,                NONVOL_WIFI_CHANNEL,     6 },    // Set the wifi channel
   {"\"WIFI_PWD\":",       (int*)&json_wifi_pwd,              0,                IS_SECRET, 0,                NONVOL_WIFI_PWD,         0 },    // Password of SSID to attach to 

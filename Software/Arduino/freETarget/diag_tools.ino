@@ -450,8 +450,8 @@ void self_test(uint16_t test)
     
     set_mode();
     arm();
-    this_shot = 1;
-    last_shot = 0;
+    last_shot = this_shot;                 // Queue it like aquire(), so the shots before
+    this_shot = (this_shot+1) % SHOT_STRING; // it stay in record[]
     record[last_shot].shot_number = 99;    // Current shot number
     record[last_shot].xphys_mm = 0;        // Physical X location of shot (in mm)
     record[last_shot].yphys_mm = 0;        // Physical Y location of shot (in mm)
@@ -473,6 +473,8 @@ void self_test(uint16_t test)
     record[last_shot].sensor_status = 0xf;  // Triggering register
     record[last_shot].shot_time  =micros(); // Shot time since start of after tabata start
     record[last_shot].shot_ms    = millis(); // Time of day
+    record[last_shot].sent       = SENT_NONE;
+    record[last_shot].owed       = false;
 
     reduce();
     finish();
@@ -515,6 +517,17 @@ void self_test(uint16_t test)
   return;
 }
  
+/*
+ * {"VERSION":..}: the PC client asks for it when it starts a new
+ * session, which esp01_new_session() needs to know
+ */
+void version_request(int x)
+{
+  esp01_new_session();
+  POST_version();
+  return;
+}
+
 /*----------------------------------------------------------------
  * 
  * function: POST_LEDs()
